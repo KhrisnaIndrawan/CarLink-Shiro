@@ -90,6 +90,14 @@ object SwitcherController {
     private const val IDLE_FADE_MS = 4_000L
     private const val IDLE_ALPHA = 0.55f
 
+    /**
+     * The car's outside temperature on HCN stereos. Their CarInfo app (com.hcn.autocan) broadcasts it as
+     * text in the stereo's unit (like "41℉") each time the CAN box sends a new reading, and "" when it starts;
+     * nothing can ask for the current one, so the last reading is kept.
+     */
+    private const val ACTION_OUTSIDE_TEMP = "hcn.air.outdoor_temp"
+    private const val EXTRA_OUTSIDE_TEMP = "hcn.air.extra.outdoor_temp"
+
     private lateinit var app: Application
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -157,6 +165,7 @@ object SwitcherController {
         ContextCompat.registerReceiver(application, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = onWheelKey()
         }, IntentFilter(ProjectionVisibility.ACTION_CONTROLS_KEY), ContextCompat.RECEIVER_NOT_EXPORTED)
+        listenForOutsideTemp(application)
         application.registerComponentCallbacks(object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) {
                 // Window metrics follow the rotation a moment later than the callback.
@@ -352,6 +361,28 @@ object SwitcherController {
         }
     }
 
+    /** Keep only the current screen session's reading, never a previous drive's saved value. */
+    internal var outsideTemp by mutableStateOf<String?>(null)
+        private set
+
+    private fun listenForOutsideTemp(application: Application) {
+        val can = runCatching { application.packageManager.getApplicationInfo("com.hcn.autocan", 0) }.getOrNull()
+        if (can?.uid != android.os.Process.SYSTEM_UID || !can.enabled) return
+        // On Shiro, CarInfo runs as the system UID. Require the sender's privileged permission.
+        // Shiro Link itself requests no settings permission for this read-only display.
+        ContextCompat.registerReceiver(application, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val temp = if (intent.action == ACTION_OUTSIDE_TEMP) {
+                    hcnTemperature(runCatching { intent.getStringExtra(EXTRA_OUTSIDE_TEMP) }.getOrNull())
+                } else null
+                if (temp == outsideTemp) return
+                outsideTemp = temp
+                panelUi = panelUi?.copy(outsideTemp = temp)
+            }
+        }, IntentFilter(ACTION_OUTSIDE_TEMP).apply { addAction(Intent.ACTION_SCREEN_OFF) },
+            android.Manifest.permission.WRITE_SECURE_SETTINGS, main, ContextCompat.RECEIVER_EXPORTED)
+    }
+
     private fun buildUi(wheel: Boolean): SwitcherUi? {
         val engine = sessionEngine() ?: return null
         val settings = UnifiedSettingsStore(app).load()
@@ -370,6 +401,7 @@ object SwitcherController {
             sizePending = sizePending,
             dimmer = ScreenDimmer.level,
             wheel = wheel,
+            outsideTemp = outsideTemp,
         )
     }
 
