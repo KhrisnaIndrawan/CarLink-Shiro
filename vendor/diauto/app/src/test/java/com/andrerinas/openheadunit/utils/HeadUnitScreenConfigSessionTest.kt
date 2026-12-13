@@ -76,6 +76,33 @@ class HeadUnitScreenConfigSessionTest {
         assertEquals(Resolution._1920x1080, HeadUnitScreenConfig.negotiatedResolutionType)
     }
 
+    @Test fun expandingToTheStreamWidthClearsOnlyTheSideMargins() {
+        announceFullScreen()
+        assertTrue(HeadUnitScreenConfig.updateSurfaceDimensions(1438, 720))
+
+        assertTrue(HeadUnitScreenConfig.updateSurfaceDimensions(1920, 720))
+        assertEquals(0, HeadUnitScreenConfig.getWidthMargin())
+        assertEquals(360, HeadUnitScreenConfig.getHeightMargin())
+    }
+
+    @Test fun expandingToTheStreamHeightClearsOnlyTheVerticalMargins() {
+        announceFullScreen()
+        assertTrue(HeadUnitScreenConfig.updateSurfaceDimensions(1438, 720))
+
+        assertTrue(HeadUnitScreenConfig.updateSurfaceDimensions(1438, 1080))
+        assertEquals(482, HeadUnitScreenConfig.getWidthMargin())
+        assertEquals(0, HeadUnitScreenConfig.getHeightMargin())
+    }
+
+    @Test fun aSurfaceMatchingBothStreamDimensionsKeepsTheActualWindowSize() {
+        announceFullScreen()
+        assertTrue(HeadUnitScreenConfig.updateSurfaceDimensions(1438, 720))
+
+        assertFalse(HeadUnitScreenConfig.updateSurfaceDimensions(1920, 1080))
+        assertEquals(1438, HeadUnitScreenConfig.getUsableWidth())
+        assertEquals(720, HeadUnitScreenConfig.getUsableHeight())
+    }
+
     // The settings hash covers the anchor, so the init() every scale update makes saw a "settings
     // change" after any window change and unlocked.
     @Test fun anInitAfterTheWindowChangedKeepsItsResolution() {

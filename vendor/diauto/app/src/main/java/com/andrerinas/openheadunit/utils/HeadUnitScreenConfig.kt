@@ -679,7 +679,9 @@ object HeadUnitScreenConfig {
             return false
         }
 
-        if( (diffW > 0 && getNegotiatedWidth() == finalSurfaceW) || (diffH > 0 && getNegotiatedHeight() == finalSurfaceH)) {
+        // A split window can expand to the stream width while still leaving room for a bar.
+        // Only the full negotiated size identifies the decoder's fixed-size surface (DiAuto #92).
+        if (finalSurfaceW == getNegotiatedWidth() && finalSurfaceH == getNegotiatedHeight()) {
             AppLog.i("[UI_DEBUG_FIX] Surface mismatch detected but matches negotiated resolution. Usable: ${screenWidthPx}x${screenHeightPx}, Actual surface: ${finalSurfaceW}x${finalSurfaceH}. Ignoring.")
             return false
         }
