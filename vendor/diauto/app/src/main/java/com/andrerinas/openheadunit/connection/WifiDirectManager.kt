@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.net.NetworkInfo
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pGroup // CarLink: upstream PR #120
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
@@ -1339,6 +1340,11 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                         ownedByThisEngine = sessionOwnership.owns(group.isGroupOwner, group.networkName),
                     )
                 ) {
+                    // CarLink: upstream PR #120. Only the initial adoption can change channels.
+                    if (shouldRetuneKeptGroup(group)) {
+                        recreateNativeGroup(forceStandard = false, checkedGroup = group)
+                        return@requestGroupInfo
+                    }
                     AppLog.i("WifiDirectManager: a group named ${group.networkName} is already up from before this bring-up; reading it instead of tearing it down.")
                     sessionOwnership.expect(group.networkName)
                     ownershipPrefs.edit().putString("network_name", group.networkName).apply()
@@ -1354,6 +1360,42 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         } else {
             recreateNativeGroup(forceStandard = false)
         }
+    }
+
+    // CarLink: upstream PR #120. Reuse the same channel choice for adopting and creating a group.
+    @Suppress("DEPRECATION") // connectionInfo also works on head units without a network callback.
+    private fun preferredStationFrequency(force24: Boolean, retryCount: Int, checkRadio: Boolean = false): Int {
+        return try {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                ?: return 0
+            if (checkRadio && !wifi.is5GHzBandSupported) return 0
+            val info = wifi.connectionInfo
+            NativeGroupFrequencyPolicy.preferredFrequency(
+                info?.frequency ?: 0, info?.supplicantState == android.net.wifi.SupplicantState.COMPLETED,
+                force24, retryCount, nativeRecreateCount
+            )
+        } catch (e: RuntimeException) {
+            AppLog.d("WifiDirectManager: Station channel unavailable: ${e.message}")
+            0
+        }
+    }
+
+    // CarLink: upstream PR #120. Only switch an idle group we own and can actually recreate.
+    private fun shouldRetuneKeptGroup(group: WifiP2pGroup): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sessionOwnership.owns(group.isGroupOwner, group.networkName)) return false
+        val settings = App.provide(context).settings
+        val force24 = settings.debugForceP2pBand24
+        val canRequestBand = !force24 && bandRequestRejected == null &&
+            !NativeGroupBandPolicy.skipsBandedRequest(force24, settings.wifiDirectBandedRefusedOn, Build.FINGERPRINT ?: "")
+        val live = WifiDirectCompat.getGroupFrequency(group)
+        val preferred = if (canRequestBand) preferredStationFrequency(force24, retryCount = 0, checkRadio = true) else 0
+        val retune = NativeGroupFrequencyPolicy.shouldRetuneKeptGroup(
+            live, preferred, canRequestBand,
+            hasClient = isClientConnected || group.clientList?.isEmpty() != true,
+            sessionBusy = isNativeSessionConnected?.invoke() != false || isNativeHandshakeInFlight?.invoke() != false,
+        )
+        if (retune) AppLog.i("WifiDirectManager: idle kept group on $live MHz, requesting station channel $preferred MHz.")
+        return retune
     }
 
     /**
@@ -1432,19 +1474,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 // Builder.build() requires networkName+passphrase (or a peer address) or it
                 // throws IllegalStateException — onGroupInfoAvailable() reads the real values
                 // back afterwards, same as the standard-fallback path.
-                val preferredFrequency = try {
-                    val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE)
-                        as android.net.wifi.WifiManager
-                    val info = wifi.connectionInfo
-                    NativeGroupFrequencyPolicy.preferredFrequency(
-                        info?.frequency ?: 0,
-                        info?.supplicantState == android.net.wifi.SupplicantState.COMPLETED,
-                        force24, retryCount, nativeRecreateCount
-                    )
-                } catch (e: Exception) {
-                    AppLog.d("WifiDirectManager: Station channel unavailable: ${e.message}")
-                    0
-                }
+                val preferredFrequency = preferredStationFrequency(force24, retryCount) // CarLink: upstream PR #120
                 val builder = WifiP2pConfig.Builder()
                 if (preferredFrequency > 0) {
                     builder.setGroupOperatingFrequency(preferredFrequency)
@@ -1742,7 +1772,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
      * that is rejected for every netId — likely a permission this app lacks. Dropped.
      */
     @SuppressLint("MissingPermission")
-    private fun recreateNativeGroup(forceStandard: Boolean) {
+    private fun recreateNativeGroup(forceStandard: Boolean, checkedGroup: WifiP2pGroup? = null) { // CarLink: upstream PR #120
         val mgr = manager ?: return
         val ch = channel ?: return
         lastKnownBssid = null
@@ -1767,7 +1797,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 AppLog.d("WifiDirectManager: Native AA removeGroup before recreate failed (reason=${getP2pErrorString(reason)}); expected if no group existed")
                 createFresh(true)
             }
-        }, onNoGroup = { createFresh(false) }) // CarLink: nothing removed, nothing to settle (500 ms on every start)
+        }, onNoGroup = { createFresh(false) }, checkedGroup = checkedGroup) // CarLink: nothing removed, nothing to settle
     }
 
     /** Recover a native quiet-host group when the phone never joins: recreate a fresh one, and
@@ -1964,11 +1994,12 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
     private fun removeOwnedGroup(
         mgr: WifiP2pManager?, ch: WifiP2pManager.Channel?, listener: WifiP2pManager.ActionListener,
         onNoGroup: (() -> Unit)? = null, // CarLink
+        checkedGroup: WifiP2pGroup? = null, // CarLink: upstream PR #120
     ) {
         if (mgr == null || ch == null) return
         val gen = generation
-        mgr.requestGroupInfo(ch) { group ->
-            if (gen != generation) return@requestGroupInfo
+        fun removeIfOwned(group: WifiP2pGroup?) {
+            if (gen != generation) return
             if (group == null) {
                 onNoGroup?.invoke() ?: listener.onSuccess() // CarLink
             } else if (sessionOwnership.owns(group.isGroupOwner, group.networkName)) {
@@ -1981,6 +2012,9 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 foreignGroupDetected()
             }
         }
+        // CarLink: upstream PR #120. Decide and act in the same callback. A second async lookup
+        // could remove a replacement group or a phone that joined after the idle check.
+        if (checkedGroup != null) removeIfOwned(checkedGroup) else mgr.requestGroupInfo(ch, ::removeIfOwned)
     }
 
     /**
