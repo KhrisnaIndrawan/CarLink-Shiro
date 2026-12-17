@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">CarLink Shiro Release</string>
+    <string name="carlink_about_updates">Shiro updates</string>
+    <string name="carlink_about_auto_updates_body">Checks KhrisnaIndrawan/CarLink-Shiro on GitHub every 6 hours when Home opens with no active session. Downloads require your approval.</string>
+    <string name="carlink_about_updates_failed">Couldn’t check Shiro releases on GitHub. Check the internet connection and try again.</string>
+    <string name="carlink_update_version">CarLink Shiro %1$s</string>
+    <string name="carlink_update_downloading_title">Downloading CarLink Shiro %1$s</string>
+    <string name="carlink_update_permission_title">Allow Shiro to install the update</string>
+    <string name="carlink_update_installing_title">Installing CarLink Shiro %1$s</string>
+    <string name="carlink_about_updates_available">CarLink Shiro %1$s is available</string>
+    <string name="carlink_update_verifying_body">Checking the download and the CarLink Shiro signature.</string>
+    <string name="carlink_update_error_package">This APK is for a different app. The download was deleted.</string>
+    <string name="carlink_update_error_signer">This APK doesn’t have the CarLink Shiro signature. The download was deleted.</string>
 </resources>

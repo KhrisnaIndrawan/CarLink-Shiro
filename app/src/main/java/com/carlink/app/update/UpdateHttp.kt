@@ -9,11 +9,16 @@ import java.net.URL
 /** A text answer; [rateLimited] when GitHub refused because of its request limit (403/429). */
 data class HttpText(val code: Int, val body: String, val rateLimited: Boolean = false)
 
+/** Release and asset metadata only. A HEAD request never downloads an APK. */
+data class HttpHead(val code: Int, val location: String? = null, val size: Long = 0)
+
 /** The download was cancelled by the driver. */
 class DownloadCancelledException : IOException("download cancelled")
 
 /** The network side of the updater, behind an interface so the logic is testable without one. */
 interface UpdateHttp {
+    fun head(url: String, followRedirects: Boolean = true): HttpHead
+
     /** GET [url] as text. Throws [IOException] when there is no answer at all. */
     fun getText(url: String, accept: String? = null): HttpText
 
@@ -27,6 +32,17 @@ interface UpdateHttp {
 
 /** [UpdateHttp] on [HttpURLConnection]: timeouts, size limits, no extra dependencies. */
 class UrlConnectionHttp(private val userAgent: String) : UpdateHttp {
+
+    override fun head(url: String, followRedirects: Boolean): HttpHead {
+        val connection = open(url)
+        try {
+            connection.requestMethod = "HEAD"
+            connection.instanceFollowRedirects = followRedirects
+            return HttpHead(connection.responseCode, connection.getHeaderField("Location"), connection.contentLengthLong.coerceAtLeast(0L))
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     override fun getText(url: String, accept: String?): HttpText {
         val connection = open(url)
@@ -137,25 +153,51 @@ fun interface ReleaseSource {
 class GitHubReleaseSource(
     private val http: UpdateHttp,
     private val current: AppVersion,
+    private val repo: ReleaseRepo,
     /** `Build.SUPPORTED_ABIS`: picks the per-ABI APK ([ReleaseParser]). */
     private val abis: List<String> = emptyList(),
     private val testVersions: () -> Boolean = { false },
 ) : ReleaseSource {
-    override fun latest(): CheckOutcome {
+    override fun latest(): CheckOutcome = try {
+        checkReleases()
+    } catch (e: IOException) {
+        CheckOutcome.Failed(e.message ?: e.javaClass.simpleName)
+    }
+
+    private fun checkReleases(): CheckOutcome {
         val beta = testVersions()
-        val answer = try { http.getText(if (beta) ReleaseRepo.LIST_URL else ReleaseRepo.LATEST_URL, ReleaseRepo.ACCEPT) } catch (e: IOException) {
-            return CheckOutcome.Failed(e.message ?: e.javaClass.simpleName)
+        val answer = http.getText(if (beta) repo.listUrl else repo.latestUrl, ReleaseRepo.ACCEPT)
+        if (answer.rateLimited) {
+            return if (repo == ReleaseRepo.SHIRO && !beta) checkStableRedirect() else CheckOutcome.RateLimited
         }
-        return when {
-            answer.rateLimited -> CheckOutcome.RateLimited
-            // No published release yet.
-            answer.code == 404 -> CheckOutcome.UpToDate
-            answer.code !in 200..299 -> CheckOutcome.Failed("HTTP ${answer.code}")
-            else -> when (val parsed = if (beta) ReleaseParser.newest(answer.body, abis) else ReleaseParser.parse(answer.body, abis)) {
-                is ParsedRelease.Unusable -> CheckOutcome.UpToDate
-                is ParsedRelease.Usable ->
-                    if (parsed.release.version > current) CheckOutcome.Newer(parsed.release) else CheckOutcome.UpToDate
-            }
+        // Preserve the original app's "no published release" behavior. Shiro already has a
+        // published release, so a missing repository or broken asset pair is a failed check.
+        if (answer.code == 404 && repo == ReleaseRepo.UPSTREAM) return CheckOutcome.UpToDate
+        if (answer.code !in 200..299) return CheckOutcome.Failed("HTTP ${answer.code}")
+        val parsed = if (beta) ReleaseParser.newest(answer.body, abis, repo) else ReleaseParser.parse(answer.body, abis, repo)
+        return when (parsed) {
+            is ParsedRelease.Unusable ->
+                if (repo == ReleaseRepo.SHIRO) CheckOutcome.Failed("Unusable release: ${parsed.reason}") else CheckOutcome.UpToDate
+            is ParsedRelease.Usable ->
+                if (parsed.release.version > current) CheckOutcome.Newer(parsed.release) else CheckOutcome.UpToDate
         }
+    }
+
+    /** Shared mobile IPs can exhaust the anonymous API quota. GitHub's public latest link
+     * identifies a stable release only. Never follow an arbitrary redirect or guess a beta. */
+    private fun checkStableRedirect(): CheckOutcome {
+        val redirect = http.head("${repo.releasesUrl}/latest", followRedirects = false)
+        val prefix = "${repo.releasesUrl}/tag/"
+        val location = redirect.location
+        if (redirect.code != 302 || location == null || !location.startsWith(prefix)) return CheckOutcome.RateLimited
+        val tag = location.removePrefix(prefix)
+        val version = repo.parseTag(tag) ?: return CheckOutcome.Failed("Invalid release tag")
+        if (version <= current) return CheckOutcome.UpToDate
+
+        val apkUrl = "${repo.downloadPrefix}$tag/${repo.apkName(version)}"
+        val checksumUrl = "${repo.downloadPrefix}$tag/${repo.checksumName(version)}"
+        val apk = http.head(apkUrl)
+        if (apk.code != 200 || http.head(checksumUrl).code != 200) return CheckOutcome.Failed("Incomplete release")
+        return CheckOutcome.Newer(ReleaseInfo(tag, version, "CarLink Shiro $version", "", apkUrl, apk.size, checksumUrl))
     }
 }

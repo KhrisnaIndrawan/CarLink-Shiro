@@ -57,8 +57,8 @@ class UpdatePolicyTest {
         fun release(tag: String): ReleaseInfo {
             val version = AppVersion.parseTag(tag)!!
             return ReleaseInfo(tag, version, "CarLink $version", "notes",
-                "${ReleaseRepo.DOWNLOAD_PREFIX}$tag/${ReleaseRepo.apkName(version)}", 1000L,
-                "${ReleaseRepo.DOWNLOAD_PREFIX}$tag/${ReleaseRepo.checksumName(version)}")
+                "${ReleaseRepo.UPSTREAM.downloadPrefix}$tag/${ReleaseRepo.UPSTREAM.apkName(version)}", 1000L,
+                "${ReleaseRepo.UPSTREAM.downloadPrefix}$tag/${ReleaseRepo.UPSTREAM.checksumName(version)}")
         }
     }
 }

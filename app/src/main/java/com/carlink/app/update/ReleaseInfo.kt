@@ -4,19 +4,36 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Where CarLink's releases are published (built locally and uploaded; docs/RELEASING.md). */
-object ReleaseRepo {
-    const val OWNER_REPO = "F-e-n-y-x/CarLink"
-    const val LATEST_URL = "https://api.github.com/repos/$OWNER_REPO/releases/latest"
-    /** The newest releases, pre-releases included (drafts are visible only when signed in): "Get test versions". */
-    const val LIST_URL = "https://api.github.com/repos/$OWNER_REPO/releases?per_page=20"
-    const val DOWNLOAD_PREFIX = "https://github.com/$OWNER_REPO/releases/download/"
-    const val ACCEPT = "application/vnd.github+json"
+/** Keep the package, signing certificate and GitHub release format together. */
+enum class ReleaseRepo(val packageName: String, val ownerRepo: String, certificate: String) {
+    UPSTREAM("com.carlink.app", "F-e-n-y-x/CarLink", ReleaseKey.CERT_SHA256),
+    SHIRO("com.carlink.shiro", "KhrisnaIndrawan/CarLink-Shiro", ReleaseKey.SHIRO_CERT_SHA256);
 
-    /** The universal APK (every ABI; the only name 1.0.x copies know), or the one for [abi]. */
-    fun apkName(version: AppVersion, abi: String? = null) =
-        if (abi == null) "CarLink-$version.apk" else "CarLink-$version-$abi.apk"
+    val signerSha256 = ReleaseKey.normalize(certificate)
+    val latestUrl = "https://api.github.com/repos/$ownerRepo/releases/latest"
+    val listUrl = "https://api.github.com/repos/$ownerRepo/releases?per_page=20"
+    val releasesUrl = "https://github.com/$ownerRepo/releases"
+    val downloadPrefix = "$releasesUrl/download/"
+
+    fun supports(installedPackage: String, signers: Set<String>, debug: Boolean, fieldBuild: Boolean): Boolean =
+        !debug && !fieldBuild && installedPackage == packageName && signers == setOf(signerSha256)
+
+    fun parseTag(tag: String): AppVersion? = when (this) {
+        UPSTREAM -> AppVersion.parseTag(tag)
+        // The suffix identifies the fork. Only X.Y.Z contributes to Android's versionCode.
+        SHIRO -> SHIRO_TAG.matchEntire(tag)?.groupValues?.get(1)?.let(AppVersion::parseTag)
+    }
+
+    fun apkName(version: AppVersion, abi: String? = null) = when (this) {
+        UPSTREAM -> if (abi == null) "CarLink-$version.apk" else "CarLink-$version-$abi.apk"
+        SHIRO -> "CarLink-Shiro-$version-release.apk"
+    }
     fun checksumName(version: AppVersion, abi: String? = null) = "${apkName(version, abi)}.sha256"
+
+    companion object {
+        const val ACCEPT = "application/vnd.github+json"
+        private val SHIRO_TAG = Regex("""(v[0-9.]+)-shiro\.[1-9][0-9]*""")
+    }
 }
 
 /** A published release that carries an installable APK and its checksum. */
@@ -42,57 +59,57 @@ sealed interface ParsedRelease {
 
 /**
  * Parses `GET /repos/{owner}/{repo}/releases/latest`. That endpoint already skips drafts and
- * pre-releases; they are rejected here as well. A release is usable only when its tag is
- * `vX.Y.Z` and it has the assets `CarLink-X.Y.Z.apk` and `CarLink-X.Y.Z.apk.sha256`, both
- * served from this repository's release downloads.
+ * pre-releases; they are rejected here as well. The tag, APK name and checksum must match
+ * the selected repository, and both assets must come from that exact GitHub release.
  *
  * [abis] is the device's `Build.SUPPORTED_ABIS`, preferred first: when the primary ABI has both
  * an APK and its checksum (`CarLink-X.Y.Z-<abi>.apk[.sha256]`), they are taken instead of the
  * universal pair (smaller download); releases up to 1.0.18 have only the universal pair.
  */
 object ReleaseParser {
-    fun parse(json: String, abis: List<String> = emptyList()): ParsedRelease {
+    fun parse(json: String, abis: List<String> = emptyList(), repo: ReleaseRepo = ReleaseRepo.UPSTREAM): ParsedRelease {
         val release = try { JSONObject(json) } catch (_: JSONException) {
             return ParsedRelease.Unusable(ParsedRelease.Reason.NOT_JSON)
         }
-        return parse(release, allowPrerelease = false, abis)
+        return parse(release, allowPrerelease = false, abis, repo)
     }
 
     /**
      * "Get test versions": the highest usable version in `GET /repos/{owner}/{repo}/releases` (a
-     * JSON array), pre-releases included; drafts never. A pre-release uses the same `vX.Y.Z` tag and
+     * JSON array), pre-releases included; drafts never. A pre-release uses the same tag format and
      * assets as a release, so it is verified exactly the same way. [ParsedRelease.Unusable] when none is.
      */
-    fun newest(json: String, abis: List<String> = emptyList()): ParsedRelease {
+    fun newest(json: String, abis: List<String> = emptyList(), repo: ReleaseRepo = ReleaseRepo.UPSTREAM): ParsedRelease {
         val list = try { JSONArray(json) } catch (_: JSONException) {
             return ParsedRelease.Unusable(ParsedRelease.Reason.NOT_JSON)
         }
-        val parsed = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.map { parse(it, allowPrerelease = true, abis) }
+        val parsed = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.map { parse(it, allowPrerelease = true, abis, repo) }
         return parsed.filterIsInstance<ParsedRelease.Usable>().maxByOrNull { it.release.version }
             ?: parsed.firstOrNull() ?: ParsedRelease.Unusable(ParsedRelease.Reason.NO_APK)
     }
 
-    private fun parse(release: JSONObject, allowPrerelease: Boolean, abis: List<String>): ParsedRelease {
+    private fun parse(release: JSONObject, allowPrerelease: Boolean, abis: List<String>, repo: ReleaseRepo): ParsedRelease {
         if (release.optBoolean("draft")) return ParsedRelease.Unusable(ParsedRelease.Reason.DRAFT)
         if (!allowPrerelease && release.optBoolean("prerelease")) return ParsedRelease.Unusable(ParsedRelease.Reason.PRERELEASE)
-        val tag = release.optString("tag_name")
-        val version = AppVersion.parseTag(tag) ?: return ParsedRelease.Unusable(ParsedRelease.Reason.MALFORMED_TAG)
+        val tag = release.optString("tag_name").trim()
+        val version = repo.parseTag(tag) ?: return ParsedRelease.Unusable(ParsedRelease.Reason.MALFORMED_TAG)
         val assets = release.optJSONArray("assets")
         val found = HashMap<String, Pair<String, Long>>() // asset name -> (url, size)
         for (i in 0 until (assets?.length() ?: 0)) {
             val asset = assets!!.optJSONObject(i) ?: continue
             val url = asset.optString("browser_download_url")
-            if (!url.startsWith(ReleaseRepo.DOWNLOAD_PREFIX)) continue
-            found[asset.optString("name")] = url to asset.optLong("size", 0L)
+            val name = asset.optString("name")
+            if (url != "${repo.downloadPrefix}$tag/$name") continue
+            found[name] = url to asset.optLong("size", 0L)
         }
         // Only the primary ABI: a later one could move an x86_64 unit off translated arm64, or an
         // arm64 unit to 32-bit. Its APK only with its own checksum, never the universal one's.
-        val abi = abis.firstOrNull()?.takeIf { ReleaseRepo.apkName(version, it) in found && ReleaseRepo.checksumName(version, it) in found }
-        val apk = found[ReleaseRepo.apkName(version, abi)] ?: return ParsedRelease.Unusable(ParsedRelease.Reason.NO_APK)
-        val checksum = found[ReleaseRepo.checksumName(version, abi)]?.first
+        val abi = abis.firstOrNull()?.takeIf { repo.apkName(version, it) in found && repo.checksumName(version, it) in found }
+        val apk = found[repo.apkName(version, abi)] ?: return ParsedRelease.Unusable(ParsedRelease.Reason.NO_APK)
+        val checksum = found[repo.checksumName(version, abi)]?.first
             ?: return ParsedRelease.Unusable(ParsedRelease.Reason.NO_CHECKSUM)
         return ParsedRelease.Usable(ReleaseInfo(
-            tag = tag.trim(),
+            tag = tag,
             version = version,
             title = release.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: "CarLink $version",
             notes = release.optString("body").takeIf { it != "null" }.orEmpty(),

@@ -99,7 +99,7 @@ class ReleaseParserTest {
         val release = (ReleaseParser.newest(list, listOf("arm64-v8a")) as ParsedRelease.Usable).release
         assertEquals(AppVersion(1, 2, 0), release.version)
         assertTrue(release.apkUrl.endsWith("/CarLink-1.2.0-arm64-v8a.apk"))
-        val source = GitHubReleaseSource(FakeHttp(HttpText(200, withAbiAssets(listOf("x86")))), AppVersion(1, 0, 0), listOf("x86"))
+        val source = GitHubReleaseSource(FakeHttp(HttpText(200, withAbiAssets(listOf("x86")))), AppVersion(1, 0, 0), ReleaseRepo.UPSTREAM, listOf("x86"))
         assertTrue((source.latest() as CheckOutcome.Newer).release.apkUrl.endsWith("/CarLink-1.1.0-x86.apk"))
     }
 
@@ -132,16 +132,16 @@ class ReleaseParserTest {
 
     @Test fun gitHubSourceAnswers() {
         val current = AppVersion(1, 0, 0)
-        fun source(answer: HttpText) = GitHubReleaseSource(FakeHttp(answer), current).latest()
+        fun source(answer: HttpText) = GitHubReleaseSource(FakeHttp(answer), current, ReleaseRepo.UPSTREAM).latest()
         val ok = fixture("release_ok.json")
         assertTrue(source(HttpText(200, ok)) is CheckOutcome.Newer)
-        assertEquals(CheckOutcome.UpToDate, GitHubReleaseSource(FakeHttp(HttpText(200, ok)), AppVersion(1, 1, 0)).latest())
+        assertEquals(CheckOutcome.UpToDate, GitHubReleaseSource(FakeHttp(HttpText(200, ok)), AppVersion(1, 1, 0), ReleaseRepo.UPSTREAM).latest())
         assertEquals(CheckOutcome.UpToDate, source(HttpText(200, fixture("release_no_apk.json"))))
         assertEquals(CheckOutcome.UpToDate, source(HttpText(404, "{\"message\":\"Not Found\"}")))
         assertEquals(CheckOutcome.RateLimited, source(HttpText(403, "{}", rateLimited = true)))
         assertEquals(CheckOutcome.RateLimited, source(HttpText(429, "", rateLimited = true)))
         assertTrue(source(HttpText(500, "")) is CheckOutcome.Failed)
-        assertTrue(GitHubReleaseSource(FakeHttp(null), current).latest() is CheckOutcome.Failed)
+        assertTrue(GitHubReleaseSource(FakeHttp(null), current, ReleaseRepo.UPSTREAM).latest() is CheckOutcome.Failed)
     }
 
     /** [fixture] as version [v] (tag, assets), a pre-release or draft when asked. */
@@ -169,16 +169,18 @@ class ReleaseParserTest {
     @Test fun gitHubSourceAsksForTheListOnlyWithTestVersions() {
         val list = "[${release("1.0.17", prerelease = true)},${release("1.0.16")}]"
         var beta = true
-        val source = GitHubReleaseSource(FakeHttp(HttpText(200, list), ReleaseRepo.LIST_URL), AppVersion(1, 0, 16)) { beta }
+        val source = GitHubReleaseSource(FakeHttp(HttpText(200, list), ReleaseRepo.UPSTREAM.listUrl), AppVersion(1, 0, 16), ReleaseRepo.UPSTREAM) { beta }
         assertEquals(AppVersion(1, 0, 17), (source.latest() as CheckOutcome.Newer).release.version)
         assertEquals(CheckOutcome.UpToDate,
-            GitHubReleaseSource(FakeHttp(HttpText(200, list), ReleaseRepo.LIST_URL), AppVersion(1, 0, 17)) { true }.latest())
+            GitHubReleaseSource(FakeHttp(HttpText(200, list), ReleaseRepo.UPSTREAM.listUrl), AppVersion(1, 0, 17), ReleaseRepo.UPSTREAM) { true }.latest())
         beta = false
         assertEquals(CheckOutcome.UpToDate,
-            GitHubReleaseSource(FakeHttp(HttpText(200, release("1.0.16"))), AppVersion(1, 0, 16)) { beta }.latest())
+            GitHubReleaseSource(FakeHttp(HttpText(200, release("1.0.16"))), AppVersion(1, 0, 16), ReleaseRepo.UPSTREAM) { beta }.latest())
     }
 
-    private class FakeHttp(private val answer: HttpText?, private val expectedUrl: String = ReleaseRepo.LATEST_URL) : UpdateHttp {
+    private class FakeHttp(private val answer: HttpText?, private val expectedUrl: String = ReleaseRepo.UPSTREAM.latestUrl) : UpdateHttp {
+        override fun head(url: String, followRedirects: Boolean): HttpHead = error("unexpected HEAD $url")
+
         override fun getText(url: String, accept: String?): HttpText {
             assertEquals(expectedUrl, url)
             assertEquals("application/vnd.github+json", accept)

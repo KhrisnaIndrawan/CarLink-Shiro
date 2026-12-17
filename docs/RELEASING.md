@@ -1,5 +1,8 @@
 # Releasing CarLink
 
+> For CarLink Shiro, follow [Publish a Shiro update](SHIRO.md#publish-a-shiro-update).
+> This page covers the original CarLink package.
+
 CarLink releases are built, signed and uploaded **on the maintainer's computer**, never by GitHub
 Actions. Two things exist only on that computer: the release signing key and the CarPlay
 accessory identity (`offline-mfi/`). The project uses no GitHub Actions at all: tests run locally

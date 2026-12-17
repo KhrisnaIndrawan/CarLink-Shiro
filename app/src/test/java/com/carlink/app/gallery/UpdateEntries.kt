@@ -32,8 +32,8 @@ private val galleryRelease = AppVersion(1, 1, 0).let { version ->
         - The picture no longer stays black on some 1024×600 head units.
         - Switching phones over USB asks only once.
         """.trimIndent(),
-        "${ReleaseRepo.DOWNLOAD_PREFIX}v1.1.0/${ReleaseRepo.apkName(version)}", 48_234_567L,
-        "${ReleaseRepo.DOWNLOAD_PREFIX}v1.1.0/${ReleaseRepo.checksumName(version)}")
+        "${ReleaseRepo.UPSTREAM.downloadPrefix}v1.1.0/${ReleaseRepo.UPSTREAM.apkName(version)}", 48_234_567L,
+        "${ReleaseRepo.UPSTREAM.downloadPrefix}v1.1.0/${ReleaseRepo.UPSTREAM.checksumName(version)}")
 }
 
 internal fun updateEntries(): List<GalleryEntry> = with(HomeFakes) {

@@ -33,7 +33,7 @@ class UpdateControllerTest {
     private var release = UpdatePolicyTest.release("v1.1.0")
     private var outcome: CheckOutcome = CheckOutcome.Newer(release)
     private var checks = 0
-    private var facts: ApkFacts? = ApkFacts(Updates.RELEASE_PACKAGE, 10100L, setOf(ReleaseKey.normalized))
+    private var facts: ApkFacts? = ApkFacts(ReleaseRepo.UPSTREAM.packageName, 10100L, setOf(ReleaseRepo.UPSTREAM.signerSha256))
     private var checksum: String? = null
     private var downloadFails = false
     private val installer = FakeInstaller()
@@ -41,6 +41,8 @@ class UpdateControllerTest {
     private lateinit var downloadDir: File
 
     private val http = object : UpdateHttp {
+        override fun head(url: String, followRedirects: Boolean): HttpHead = error("unexpected HEAD $url")
+
         override fun getText(url: String, accept: String?): HttpText =
             HttpText(200, checksum ?: JavaSha256.sha256Hex(apkBytes.toByteArray()) + "  CarLink-1.1.0.apk")
 
@@ -59,7 +61,7 @@ class UpdateControllerTest {
         return UpdateController(
             scope = CoroutineScope(Dispatchers.Unconfined), io = Dispatchers.Unconfined,
             source = { checks++; outcome }, http = http,
-            verifier = UpdateVerifier(JavaSha256, { facts }, Updates.RELEASE_PACKAGE, 10000L),
+            verifier = UpdateVerifier(JavaSha256, { facts }, ReleaseRepo.UPSTREAM, 10000L),
             installer = installer, prefs = prefs, current = AppVersion(1, 0, 0), supported = supported,
             downloadDir = downloadDir, clock = { now }, awaitSessionQuiet = { quiet?.await() },
         )

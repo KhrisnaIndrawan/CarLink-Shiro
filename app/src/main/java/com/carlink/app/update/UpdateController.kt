@@ -74,7 +74,7 @@ private fun VerifyFailure.toError(): UpdateError = when (this) {
  * dependency is an interface, so a launcher can reuse it and tests can drive it.
  *
  * Automatic checks ([maybeAutoCheck]) run at most every 6 hours, only when [supported] (the
- * official release build), only with "Automatically check for updates" on, and only while no
+ * signed release build), only with "Automatically check for updates" on, and only while no
  * projection session runs (the caller passes [UpdatePolicy.sessionQuiet]). "Ignore this
  * version" silences that tag for good; "Later" closes the dialog until the next check.
  */
@@ -228,7 +228,7 @@ class UpdateController(
             else -> null
         } ?: return
         if (job?.isActive == true) return
-        val file = File(downloadDir, ReleaseRepo.apkName(release.version))
+        val file = File(downloadDir, "update-${release.version}.apk")
         _state.value = UpdateState.Downloading(release, 0L, release.apkSize.takeIf { it > 0 })
         job = scope.launch {
             try {

@@ -6,6 +6,25 @@ The Shiro release uses package `com.carlink.shiro` and a separate signing key. I
 coexist with the original app and the wireless test APK. Pause automatic connection
 in other projection apps while testing. Permissions and hotspot details are separate.
 
+## Update CarLink Shiro
+
+On Shiro 1.0.18, download the APK from [the latest Shiro release](https://github.com/KhrisnaIndrawan/CarLink-Shiro/releases/latest)
+and install it over the existing app. Keep the existing app installed to keep its settings.
+From 1.0.19, choose **Settings → About → Check for updates**. When an update is available,
+tap **Download & install**. Android may ask for permission to install from this source.
+
+Automatic checks are on by default. They run at most once every six hours when Home
+resumes after setup with no active or pending projection. Downloads require approval.
+Both stable checks and **Get test versions** use only `KhrisnaIndrawan/CarLink-Shiro`.
+Test versions include GitHub pre-releases and are off by default. If GitHub rate-limits
+its API, stable checks use the same fork's public latest-release redirect and check
+both asset headers. Release notes may be unavailable in that case.
+
+The updater checks the SHA-256 checksum, package name, higher Android version code
+and Shiro signing certificate before installation. Debug builds, field builds and
+builds signed with another key have updates disabled. The original `com.carlink.app`
+package keeps its own release source and certificate.
+
 ## Wireless CarPlay
 
 On Wi-Fi Direct, an empty client list gets a 12-second grace period. Decrypted audio or
@@ -40,16 +59,35 @@ directory named by `SHIRO_PRIVATE_DIR`. Restrict access to your account.
 Back up the keystore and its password securely. Keep the same key for future updates.
 Existing signing environments can set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and `DIPLAY_AUTH_ASSETS_DIR`.
-CarPlay authentication files are bundled in the APK and can be extracted. Keep these
-builds private. The Android release signing key stays outside the APK.
+CarPlay authentication files are bundled in the APK and can be extracted. Keep any
+build containing private authentication files private. The Android release signing key
+stays outside the APK.
 
 ```sh
 ./scripts/shiro-release.sh
 ```
 
-The output is `app/build/outputs/apk/release/app-release.apk`. The script builds locally
-and never publishes. The original project's in-app updater only applies to its own
-package and signature. Install subsequent Shiro builds manually.
+The output is `app/build/outputs/apk/release/app-release.apk`. The script runs locally
+and never publishes.
+
+## Publish a Shiro update
+
+1. Increase `carlink.shiroVersion` in [gradle.properties](../gradle.properties) for
+   every new APK, including pre-releases. Use `X.Y.Z` with Y and Z below 100. Android's
+   version code is `X * 10000 + Y * 100 + Z`. Changing just the tag suffix keeps the
+   same version code and will never trigger an update.
+2. Run the [tests](BUILDING.md#build-and-test) and `./scripts/shiro-release.sh --prepare-update`.
+   This checks the package, version and pinned signing certificate, then writes
+   `CarLink-Shiro-X.Y.Z-release.apk` and `CarLink-Shiro-X.Y.Z-release.apk.sha256`
+   to `build/shiro/`. Test the APK and push its source to the fork.
+3. [Create a release in the fork](https://github.com/KhrisnaIndrawan/CarLink-Shiro/releases/new)
+   at that exact commit. Tag it `vX.Y.Z-shiro.1` and attach both files unchanged.
+   Put driver-facing notes above a line containing `<!-- more -->` and install details
+   below it. Mark a stable release as latest, or mark a test build as a pre-release.
+   The upstream `scripts/release.sh` uses the original project's package and key.
+4. Check that the public [latest release](https://github.com/KhrisnaIndrawan/CarLink-Shiro/releases/latest)
+   shows the expected stable version. Verify **Settings → About → Check for updates**
+   on a Shiro release with the updater enabled.
 
 ## Merge upstream changes
 

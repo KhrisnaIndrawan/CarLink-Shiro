@@ -65,6 +65,8 @@ android {
         // (1.0.0 → 10000, 1.2.3 → 10203), so minor and patch stay below 100. The in-app updater
         // (update/AppVersion.kt) and scripts/release.sh rely on it; docs/RELEASING.md.
         versionName = "1.0.18"
+        // Keep the fork's update sequence independent of upstream merges.
+        if (applicationId == "com.carlink.shiro") versionName = providers.gradleProperty("carlink.shiroVersion").get()
         versionCode = carLinkVersionCode(versionName!!)
         buildConfigField("String", "DIPLAY_VERSION_NAME", "\"$diPlayVersionName\"")
         // Field builds for the performance loop (docs/perf/LEDGER.md): `-Pcarlink.field=<label>`

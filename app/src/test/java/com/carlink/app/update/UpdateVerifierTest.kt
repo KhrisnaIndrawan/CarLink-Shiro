@@ -1,7 +1,9 @@
 package com.carlink.app.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -9,12 +11,12 @@ import org.junit.rules.TemporaryFolder
 class UpdateVerifierTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private val pin = ReleaseKey.normalized
-    private val good = ApkFacts(Updates.RELEASE_PACKAGE, 10100L, setOf(pin))
+    private val pin = ReleaseRepo.UPSTREAM.signerSha256
+    private val good = ApkFacts(ReleaseRepo.UPSTREAM.packageName, 10100L, setOf(pin))
 
     private fun apk(bytes: String = "apk bytes") = temp.newFile().apply { writeText(bytes) }
     private fun verifier(facts: ApkFacts?, installed: Long = 10000L) =
-        UpdateVerifier(JavaSha256, { facts }, Updates.RELEASE_PACKAGE, installed)
+        UpdateVerifier(JavaSha256, { facts }, ReleaseRepo.UPSTREAM, installed)
 
     @Test fun sha256OfAKnownInput() {
         // printf 'abc' | sha256sum
@@ -31,6 +33,36 @@ class UpdateVerifierTest {
     @Test fun passesWhenAllThreeChecksPass() {
         val file = apk()
         assertNull(verifier(good).verify(file, JavaSha256.sha256Hex(file).uppercase()))
+    }
+
+    @Test fun onlyTheSignedShiroReleaseCanCheckShiroUpdates() {
+        val repo = ReleaseRepo.SHIRO
+        val shiro = "com.carlink.shiro"
+        val signers = setOf("356cadf08dd0aaa3ac005ef6efb84cd84025a05dbc7f66f713c3c8d948297daf")
+        assertTrue(repo.supports(shiro, signers, debug = false, fieldBuild = false))
+        assertFalse(repo.supports(shiro, signers, debug = true, fieldBuild = false))
+        assertFalse(repo.supports(shiro, signers, debug = false, fieldBuild = true))
+        assertFalse(repo.supports("$shiro.hudtest", signers, false, false))
+        assertFalse(repo.supports("com.carlink.app", signers, false, false))
+        assertFalse(repo.supports(shiro, setOf(pin), false, false))
+        assertFalse(repo.supports(shiro, signers + pin, false, false))
+        assertFalse(ReleaseRepo.UPSTREAM.supports(shiro, signers, false, false))
+        assertTrue(ReleaseRepo.UPSTREAM.supports("com.carlink.app", setOf(pin), false, false))
+    }
+
+    @Test fun shiroVerifiesItsOwnPackageVersionChecksumAndOnlyItsOwnCertificate() {
+        val file = apk()
+        val sha = JavaSha256.sha256Hex(file)
+        val repo = ReleaseRepo.SHIRO
+        val update = ApkFacts("com.carlink.shiro", 10019L, setOf(repo.signerSha256))
+        fun verify(facts: ApkFacts, checksum: String = sha) =
+            UpdateVerifier(JavaSha256, { facts }, repo, 10018L).verify(file, checksum)
+        assertNull(verify(update))
+        assertEquals(VerifyFailure.WRONG_PACKAGE, verify(good))
+        assertEquals(VerifyFailure.WRONG_SIGNER, verify(update.copy(signerSha256 = setOf(pin))))
+        assertEquals(VerifyFailure.WRONG_SIGNER, verify(update.copy(signerSha256 = setOf(repo.signerSha256, pin))))
+        assertEquals(VerifyFailure.NOT_NEWER, verify(update.copy(versionCode = 10018L)))
+        assertEquals(VerifyFailure.CHECKSUM_MISMATCH, verify(update, "0".repeat(64)))
     }
 
     @Test fun checksumMismatch() {
@@ -68,7 +100,7 @@ class UpdateVerifierTest {
 
     @Test fun inspectorThatThrowsIsUnreadable() {
         val file = apk()
-        val verifier = UpdateVerifier(JavaSha256, { error("broken zip") }, Updates.RELEASE_PACKAGE, 10000L)
+        val verifier = UpdateVerifier(JavaSha256, { error("broken zip") }, ReleaseRepo.UPSTREAM, 10000L)
         assertEquals(VerifyFailure.UNREADABLE, verifier.verify(file, JavaSha256.sha256Hex(file)))
     }
 }
