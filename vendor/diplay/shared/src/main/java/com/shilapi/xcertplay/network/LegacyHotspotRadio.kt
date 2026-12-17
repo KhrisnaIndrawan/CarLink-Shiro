@@ -22,14 +22,17 @@ internal object LegacyHotspotRadio {
         return primaryFrequency(interfaceName, query)
     }
 
+    // CarLink: a dedicated car AP, separate from the station and any companion network.
+    fun dedicatedAp(name: String, companion: Boolean) =
+        !companion && name.length < 16 && name.matches(Regex("(?:ap|softap)[0-9]+"))
+
     // CarLink: the car's built-in AP is already running. Only fill a missing channel on
     // its confirmed, dedicated interface. A companion SSID may use a different radio.
     fun manualFrequency(
         interfaceName: String, companion: Boolean, knownChannel: Int,
         query: (String) -> IntArray = { LegacyHotspotNative.query(it) },
     ): Int? {
-        if (companion || knownChannel != 0 || interfaceName.length >= 16 ||
-            !interfaceName.matches(Regex("(?:ap|softap)[0-9]+"))) return null
+        if (knownChannel != 0 || !dedicatedAp(interfaceName, companion)) return null
         return primaryFrequency(interfaceName, query)
     }
 

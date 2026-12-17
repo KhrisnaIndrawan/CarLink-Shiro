@@ -278,7 +278,7 @@ class GitHubIssueReportTest {
             hardware = com.carlink.core.connection.DeviceSignals(3833, false, 8, listOf("arm64-v8a"), 2000, null),
             stereoBluetooth = GitHubIssueReport.StereoBluetooth("NONE", ""))
         val digest = GitHubIssueReport.digest(input)
-        assertTrue(digest, digest.contains("step=start-session rfcomm=up reqMHz=5200 liveMHz=2437 end=11276ms"))
+        assertTrue(digest, digest.contains("step=start-session rfcomm=up reqMHz=5200 liveMHz=2437 frame=unseen end=11276ms"))
         assertTrue(digest.contains("module=NONE"))
         val report = GitHubIssueReport.build(input, ReleaseRepo.SHIRO)
         assertTrue("${report.quickUrl.length}", report.quickUrl.length <= GitHubIssueReport.QUICK_URL_BUDGET)
@@ -304,9 +304,118 @@ class GitHubIssueReportTest {
             line(7_000, LogSource.CARPLAY, "WIRELESS_TIMING tcp-accepted start+500ms"),
         ).asReversed()
         val digest = GitHubIssueReport.digest(facts(session, log))
-        assertTrue(digest, digest.contains("step=bonjour-started rfcomm=dial end=90477ms"))
+        assertTrue(digest, digest.contains("step=bonjour-started rfcomm=dial mdns=unseen frame=unseen end=90477ms"))
         assertFalse(digest.contains("ch=36"))
         assertFalse(GitHubIssueReport.digest(facts(session.copy(sessionNumber = 5), log)).contains("step="))
+    }
+
+    private val hotspot = failedSession.copy(engine = Engine.CARPLAY, path = WirelessPath.CAR_HOTSPOT,
+        phoneName = "iPhone", phoneModel = "iPhone14,2", phoneOs = "27.2.1",
+        problem = LinkProblem.PHONE_NEVER_REACHED_CAR, reason = FailureReason.PHONE_NEVER_REACHED_CAR)
+
+    @Test fun shiroHotspotReportPreservesTheLastHandoffAndSessionRetriesInTheSmallQr() {
+        val log = listOf(
+            line(100_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(99_900, LogSource.CARLINK, "CarLink: CARPLAY starting on CAR_HOTSPOT (attempt 1) #s7"),
+            line(99_800, LogSource.CARPLAY, "WIRELESS_TIMING bring-up start+1ms"),
+            line(98_000, LogSource.CARPLAY, "WIRELESS_TIMING peer-mdns start+850ms"),
+            line(97_500, LogSource.CARPLAY, "wireless snapshot association=not_exposed apArp=initial"),
+            line(68_000, LogSource.CARLINK, "CarLink: CARPLAY retrying at JOINING_WIFI (attempt 1, PHONE_NEVER_REACHED_CAR) #s7"),
+            line(34_000, LogSource.CARLINK, "CarLink: CARPLAY retrying at JOINING_WIFI (attempt 2, PHONE_NEVER_REACHED_CAR) #s7"),
+            line(33_000, LogSource.CARPLAY, "WIRELESS_TIMING bring-up start+0ms"),
+            line(32_900, LogSource.CARPLAY, "wireless snapshot interfaceState=up association=not_exposed apArp=empty"),
+            line(32_700, LogSource.CARPLAY, "WIRELESS_TIMING bonjour-started start+300ms"),
+            line(32_500, LogSource.CARPLAY, "WIRELESS_TIMING rfcomm-connected start+500ms"),
+            line(32_400, LogSource.CARPLAY, "wireless endpoint addressCount=1 family=IPv4 port=7000 channel=0 security=WPA_WPA2"),
+            line(31_700, LogSource.CARPLAY, "WIRELESS_TIMING wifi-config start+1300ms"),
+            line(31_400, LogSource.CARPLAY, "WIRELESS_TIMING start-session start+1600ms session+0ms"),
+            line(28_400, LogSource.CARPLAY, "wireless bonjour: control browse repeated"),
+            line(22_400, LogSource.CARPLAY, "wireless bonjour: control browse repeated"),
+            line(21_000, LogSource.CARPLAY, "wireless snapshot interfaceState=up association=not_exposed apArp=later"),
+            line(16_400, LogSource.CARPLAY, "iap2 tx=0x4301 carplay-start-session again: awaiting AirPlay TCP"),
+            line(12_000, LogSource.CARPLAY, "wireless startup elapsedMs=21000 authenticated=true wifiConfigs=2 startRequests=2 tcpAccepted=0"),
+            line(11_900, LogSource.CARPLAY, "wireless snapshot apArp=HiddenName ip=192.0.2.55"),
+            line(9_531, LogSource.CARLINK, "CarLink: CARPLAY stopped in 300 ms #s7"),
+        ).asReversed()
+        val input = facts(hotspot, log, title = "Couldn’t connect over Wi-Fi").copy(
+            device = GitHubIssueReport.Device("Alps", "ac8257_demo", "ac8257", "ac8257_demo", "12.0", 28,
+                2000, 1200, 1333, 800, densityDpi = 240),
+            hardware = com.carlink.core.connection.DeviceSignals(3833, false, 8, listOf("arm64-v8a"), 2000, null),
+            stereoBluetooth = GitHubIssueReport.StereoBluetooth("NONE", ""))
+        val report = GitHubIssueReport.build(input, ReleaseRepo.SHIRO)
+        val digest = GitHubIssueReport.digest(input)
+        for (field in listOf("step=start-session", "rfcomm=up", "ch=auto", "arp=later", "mdns=unseen",
+            "starts=2", "browse=2", "retries=2", "frame=unseen", "end=90469ms")) {
+            assertTrue("$field missing in $digest", field in digest)
+        }
+        assertTrue("${report.quickUrl.length}", report.quickUrl.length <= GitHubIssueReport.QUICK_URL_BUDGET)
+        val quick = params(URLDecoder.decode(report.quickUrl.substringAfter("return_to="), "UTF-8"))
+        assertTrue(quick.getValue("what_happened").startsWith(digest))
+        assertTrue(quick.getValue("phone").contains("iPhone14,2"))
+        assertFalse(digest.contains("HiddenName"))
+        assertFalse(digest.contains("192.0.2.55"))
+        assertTrue(params(report.url).getValue("what_happened").contains("arp=later"))
+    }
+
+    @Test fun aManualReportDistinguishesAFrameFromAStopAndNeverBorrowsOne() {
+        val session = hotspot.copy(failed = false, problem = null, reason = null, detail = null)
+        val log = listOf(
+            line(21_000, LogSource.CARPLAY, "WIRELESS_TIMING first-frame start+90ms"),
+            line(20_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(19_900, LogSource.CARLINK, "CarLink: CARPLAY starting on CAR_HOTSPOT (attempt 1) #s7"),
+            line(19_000, LogSource.CARPLAY, "WIRELESS_TIMING peer-mdns start+900ms"),
+            line(18_500, LogSource.CARPLAY, "WIRELESS_TIMING start-session start+1400ms"),
+            line(6_000, LogSource.CARLINK, "CarLink: CARPLAY connected on CAR_HOTSPOT in 500 ms #s5"),
+            line(5_522, LogSource.CARLINK, "CarLink: CARPLAY stopped in 294 ms #s7"),
+            line(5_000, LogSource.CARLINK, "CarLink: start CARPLAY USB known=true #s8"),
+            line(4_500, LogSource.CARPLAY, "WIRELESS_TIMING first-frame start+400ms"),
+        ).asReversed()
+        val stopped = facts(session, log.drop(2), title = null)
+        val digest = GitHubIssueReport.digest(stopped)
+        for (field in listOf("no-failure", "step=start-session", "mdns=seen", "frame=unseen", "end=14478ms"))
+            assertTrue("$field missing in $digest", field in digest)
+        val frame = line(12_000, LogSource.CARPLAY, "WIRELESS_TIMING first-frame start+7900ms")
+        val picture = stopped.copy(log = (stopped.log + frame).sortedByDescending { it.timeMillis })
+        val report = GitHubIssueReport.build(picture, ReleaseRepo.SHIRO)
+        val what = params(URLDecoder.decode(report.quickUrl.substringAfter("return_to="), "UTF-8")).getValue("what_happened")
+        assertTrue(what, what.contains("frame=seen"))
+        assertTrue(what, what.contains("step=first-frame"))
+        assertFalse(GitHubIssueReport.digest(facts(session, log)).contains("frame="))
+        assertFalse(GitHubIssueReport.digest(facts(session.copy(sessionNumber = 8), stopped.log)).contains("frame="))
+        assertFalse(GitHubIssueReport.digest(facts(session.copy(path = WirelessPath.WIFI_DIRECT), picture.log)).contains("frame="))
+        val hostOnly = stopped.copy(log = stopped.log.filter { it.source == LogSource.CARLINK })
+        assertTrue(GitHubIssueReport.digest(hostOnly).contains("frame=unseen"))
+    }
+
+    @Test fun aConnectedHostKeepsPictureEvidenceWhenTheEngineLogRotates() {
+        val session = hotspot.copy(failed = false, problem = null, reason = null, detail = null)
+        val log = listOf(
+            line(20_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(16_000, LogSource.CARLINK, "CarLink: CARPLAY connected on CAR_HOTSPOT in 4000 ms #s7"),
+            line(5_522, LogSource.CARLINK, "CarLink: CARPLAY stopped in 294 ms #s7"),
+        ).asReversed()
+        val digest = GitHubIssueReport.digest(facts(session, log))
+        assertTrue(digest, digest.contains("frame=seen"))
+        assertFalse(GitHubIssueReport.digest(facts(session.copy(path = WirelessPath.WIFI_DIRECT), log)).contains("frame=seen"))
+    }
+
+    @Test fun aRetryKeepsTheEarlierPictureButUsesOnlyTheLatestHotspotDetails() {
+        val log = listOf(
+            line(60_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(59_000, LogSource.CARLINK, "CarLink: CARPLAY starting on CAR_HOTSPOT (attempt 1) #s7"),
+            line(57_000, LogSource.CARPLAY, "WIRELESS_TIMING peer-mdns start+2000ms"),
+            line(55_000, LogSource.CARLINK, "CarLink: CARPLAY connected on CAR_HOTSPOT in 5000 ms #s7"),
+            line(37_000, LogSource.CARLINK, "CarLink: CARPLAY retrying at STARTING_PROJECTION (attempt 1) #s7"),
+            line(34_000, LogSource.CARPLAY, "WIRELESS_TIMING bring-up start+0ms"),
+            line(33_500, LogSource.CARPLAY, "WIRELESS_TIMING bonjour-started start+500ms"),
+            line(33_300, LogSource.CARPLAY, "wireless snapshot interfaceState=up apArp=unavailable"),
+            line(33_000, LogSource.CARPLAY, "iap2 tx=0x4301 carplay-start-session"),
+            line(33_000, LogSource.CARPLAY, "WIRELESS_TIMING start-session start+1000ms"),
+            line(18_000, LogSource.CARPLAY, "iap2 tx=0x4301 carplay-start-session again: awaiting AirPlay TCP"),
+        ).asReversed()
+        val digest = GitHubIssueReport.digest(facts(hotspot, log))
+        for (field in listOf("step=start-session", "mdns=unseen", "arp=unavailable", "starts=2", "retries=1", "frame=seen"))
+            assertTrue("$field missing in $digest", field in digest)
     }
 
     @Test fun digestNamesTheFailureTheStopPointAndTheDevice() {

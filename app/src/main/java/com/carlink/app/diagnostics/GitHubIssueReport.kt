@@ -458,15 +458,21 @@ object GitHubIssueReport {
 
     fun sessionNumber(start: LogLine): Int? = START.find(start.text)?.groupValues?.get(2)?.toIntOrNull()
 
-    /** Only known milestones and channel numbers from the last wireless bring-up. Never copy
-     * arbitrary vendor messages, group names, phone identifiers or addresses into this field. */
+    /** The latest bring-up, plus tagged retries and first-picture evidence for this session.
+     * Only allowlisted labels and counters belong in the public QR summary. */
     private fun carPlayProgress(log: List<LogLine>, session: Session): String? {
-        if (!session.failed || session.engine != Engine.CARPLAY || session.transport != Transport.WIRELESS ||
+        if (session.engine != Engine.CARPLAY || session.transport != Transport.WIRELESS ||
             session.path !in setOf(WirelessPath.WIFI_DIRECT, WirelessPath.CAR_HOTSPOT)) return null
         val start = lastStart(log, Engine.CARPLAY) ?: return null
+        val number = sessionNumber(start) ?: return null
         if (!start.text.startsWith("CarLink: start CARPLAY WIRELESS ") ||
-            session.sessionNumber?.let { it != sessionNumber(start) } == true) return null
+            session.sessionNumber?.let { it != number } == true) return null
         val end = nextStartTime(log, start)
+        val hotspot = if (session.path == WirelessPath.CAR_HOTSPOT) HotspotProgress() else null
+        var latestBringUp = true
+        var pathSeen = false
+        var frame = false
+        var retries = 0
         var last: Phase? = null
         var rfcomm: String? = null
         var requested: Int? = null
@@ -475,16 +481,33 @@ object GitHubIssueReport {
         for (line in log) { // newest first
             if (line.timeMillis < start.timeMillis) break
             if (line.timeMillis >= end) continue
-            if (line.source == LogSource.CARLINK && line.text.startsWith("CarLink: CARPLAY starting on ")) break
-            if (line.source != LogSource.CARPLAY) continue
+            if (line.source == LogSource.CARLINK && line.text.endsWith(" #s$number")) {
+                // Only the first rendered frame produces AdapterEvent.Connected. The
+                // engine log can rotate away during a long drive before Diagnostics opens.
+                when {
+                    line.text.startsWith("CarLink: CARPLAY connected on ${session.path} in ") -> frame = true
+                    line.text.startsWith("CarLink: CARPLAY retrying at ") -> retries++
+                    line.text.startsWith("CarLink: CARPLAY starting on ") -> {
+                        latestBringUp = false
+                        if (!pathSeen) {
+                            val path = line.text.substringAfter("starting on ").substringBefore(' ')
+                            if (WirelessPath.entries.any { it.name == path } && path != session.path?.name) return null
+                            pathSeen = true
+                        }
+                    }
+                }
+            }
+            if (!latestBringUp || line.source != LogSource.CARPLAY) continue
             val label = WIRELESS_PHASE.find(line.text)?.groupValues?.get(1)
             val phase = label?.let { name -> Phase.entries.firstOrNull { it.label == name } }
             if (phase != null) {
                 if (last == null) last = phase
+                if (phase == Phase.FIRST_FRAME) frame = true
                 if (rfcomm == null && phase == Phase.RFCOMM_CONNECTED) rfcomm = "up"
                 if (rfcomm == null && phase == Phase.RFCOMM_DIAL) rfcomm = "dial"
-                if (phase == Phase.BRING_UP || phase == Phase.CONTROLLER_START) break
+                if (phase == Phase.BRING_UP || phase == Phase.CONTROLLER_START) latestBringUp = false
             }
+            hotspot?.observe(line.text, phase)
             if (radioSeen) continue
             if (session.path == WirelessPath.WIFI_DIRECT) {
                 val match = P2P_RADIO.find(line.text) ?: continue
@@ -497,13 +520,48 @@ object GitHubIssueReport {
                 radioSeen = true
             }
         }
-        val phase = last ?: return null
+        if (last == null && !frame && !pathSeen) return null
         return listOfNotNull(
-            "step=${phase.label}", rfcomm?.let { "rfcomm=$it" },
+            last?.let { "step=${it.label}" }, rfcomm?.let { "rfcomm=$it" },
             requested?.let { "reqMHz=$it" },
             if (!radioSeen) null else if (session.path == WirelessPath.WIFI_DIRECT) "liveMHz=${channel ?: "unknown"}"
             else "ch=${channel ?: "auto"}",
+            hotspot?.summary(),
+            retries.takeIf { it > 0 }?.let { "retries=$it" },
+            if (frame) "frame=seen" else "frame=unseen",
         ).joinToString(" ")
+    }
+
+    private class HotspotProgress {
+        private var arp: String? = null
+        private var discovery: String? = null
+        private var browses = 0
+        private var starts = 0
+        private var reportedStarts = 0
+
+        fun observe(text: String, phase: Phase?) {
+            when (phase) {
+                Phase.PEER_MDNS -> discovery = "seen"
+                Phase.BONJOUR_STARTED -> if (discovery == null) discovery = "unseen"
+                Phase.START_SESSION -> reportedStarts = maxOf(reportedStarts, 1)
+                else -> Unit
+            }
+            when {
+                "wireless bonjour: control browse repeated" in text -> browses++
+                "iap2 tx=0x4301 carplay-start-session" in text -> starts++
+                "wireless startup " in text -> HOTSPOT_SENDS.find(text)?.let {
+                    reportedStarts = maxOf(reportedStarts, it.groupValues[1].toInt())
+                }
+                arp == null && "wireless snapshot " in text -> arp = HOTSPOT_ARP.find(text)?.groupValues?.get(1)
+            }
+        }
+
+        fun summary(): String? = listOfNotNull(
+            maxOf(starts, reportedStarts).takeIf { it > 0 }?.let { "starts=$it" },
+            browses.takeIf { it > 0 }?.let { "browse=$it" },
+            discovery?.let { "mdns=$it" },
+            arp?.let { "arp=$it" },
+        ).joinToString(" ").ifEmpty { null }
     }
 
     private fun nextStartTime(log: List<LogLine>, start: LogLine): Long =
@@ -755,6 +813,8 @@ object GitHubIssueReport {
     private val WIRELESS_PHASE = Regex("""\bWIRELESS_TIMING ([a-z0-9-]+) start\+\d+ms\b""")
     private val P2P_RADIO = Regex("""\bWi-Fi P2P channel requestedMHz=(auto|[25]\d{3}) actualMHz=(unavailable|[25]\d{3}) matched=""")
     private val AP_ENDPOINT = Regex("""\bwireless endpoint addressCount=\d+ family=IPv[46] port=\d+ channel=(\d{1,3}) security=""")
+    private val HOTSPOT_ARP = Regex("""\bapArp=(empty|initial|later|unavailable)(?:\s|$)""")
+    private val HOTSPOT_SENDS = Regex("""\bstartRequests=([0-3]) tcpAccepted=""")
     private val IPHONE_PEER = Regex("Phone display peer model=(\\S+) ios=(\\S+)")
     private val ANDROID_PEER = Regex("Service Discovery Request: .*? brand=(.+)$")
     // An owner's name before a phone name: "Ayush's S25 Ultra", "Carlos’ iPhone" (not CarLink's own words).

@@ -57,13 +57,30 @@ is public. Anyone can read a published issue and see the GitHub account that pos
 3. Sign in to GitHub, edit the form, remove private details and submit it. Opening a
    form does not publish an issue. No access token is needed for this flow.
 
-In Shiro 1.0.23 the reviewed report can include the last CarPlay wireless
+From Shiro 1.0.23 the reviewed report can include the last CarPlay wireless
 `step`. `rfcomm=dial` means Shiro started the Bluetooth connection. `rfcomm=up`
 means it opened. `module=NONE` means the stereo probe found no separate
 Bluetooth module. On Wi-Fi Direct, compare the requested `reqMHz` with the
 measured `liveMHz`. An unknown reading means the driver did not expose a usable
 frequency. On the car hotspot, `ch` gives the channel hint sent to the phone.
-These extra fields are limited to reviewed reports.
+`ch=auto` means there was no specific channel to pass on.
+
+From 1.0.24 the reviewed report can include these fields even after a stop
+with no error on screen. They also fit in the short QR summary. Automatic
+public reports keep their existing format.
+
+| Field | How to read it |
+| --- | --- |
+| `frame=seen` | Shiro recorded the first CarPlay picture at least once during this session. `unseen` means the available log has no such evidence. |
+| `retries` | The number of engine retries logged in the session. The remaining network fields describe the latest attempt. |
+| `starts` | How many StartSession sends were visible in that hotspot attempt, including repeats. |
+| `browse` | How many extra Bonjour searches ran. `mdns=seen` means a CarPlay control service appeared on the network. |
+| `arp` | On a dedicated Android 9 hotspot, `initial` means an IPv4 neighbor entry existed at the first sample. `later` means one appeared later. `empty` means none was observed and `unavailable` means Android hid the table or it was unreadable. |
+
+The first sample runs near startup and subsequent samples are ten seconds apart.
+An entry can be stale or belong to another device. The check keeps only the
+status and never sends or saves IP or hardware addresses. It does not affect
+retries. A missing field can mean the relevant log lines have rotated out.
 
 ### Optional automatic reports
 
@@ -179,10 +196,18 @@ video arriving after the first two seconds can invalidate a stale client list. A
 AirPlay socket still triggers recovery. The app re-arms its StartSession retry on each
 new connection attempt.
 
-For the car hotspot, the engine uses IPv4. A late join can trigger one extra StartSession
-request. If discovery stays silent after both setup messages, the app requests it again
-after 15 seconds. CarLink allows at least 32 seconds for this join and respects the
-engine's own retry after its 30-second TCP timeout. The overall deadline remains bounded.
+For the car hotspot, the engine uses IPv4. While waiting for the first AirPlay
+connection, Shiro can repeat Bonjour discovery on the existing hotspot after
+roughly 3, 9 and 21 seconds from the first StartSession. A response, an incoming
+connection or a stop ends these searches. The stereo keeps its hotspot settings.
+
+If the phone appears after StartSession and stays silent for three seconds,
+Shiro requests one more StartSession. When the phone appeared earlier or
+discovery stays silent, Shiro waits 15 seconds from the later of the Wi-Fi
+reply and StartSession before asking again. Shiro requests at most one repeat
+per attempt. The engine caps all StartSession sends at three, including
+responses to the phone. Discovery and repeats share the original 30-second
+TCP timeout. The outer connection attempt keeps its 90-second limit.
 When that overall deadline expires while joining Wi-Fi or waiting for a picture,
 Shiro reports the stage reached. A Bluetooth error in older reports at about
 90 seconds could also result from repeated Wi-Fi timeouts.

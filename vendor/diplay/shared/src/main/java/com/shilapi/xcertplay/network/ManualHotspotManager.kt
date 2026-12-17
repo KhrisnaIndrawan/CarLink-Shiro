@@ -40,6 +40,7 @@ class ManualHotspotManager(
     private val interfaces = ManualHotspotInterfaces(appContext, onDiagnostic, preferredInterface)
     private val waitLock = Object()
     private var confirmed: HotspotSelection? = null
+    private var neighbor: HotspotNeighbor? = null // CarLink: startup diagnostics only
     private var lastSampleLog = emptyList<String>()
     private val wifiManager = appContext.getSystemService(WifiManager::class.java)
         ?: throw IllegalStateException("WifiManager is unavailable")
@@ -107,6 +108,7 @@ class ManualHotspotManager(
             configuredInterface = preferredInterface,
         ).await(timeoutMillis)
         confirmed = selected
+        neighbor = HotspotNeighbor.forInterface(Build.VERSION.SDK_INT, selected.name, companion) // CarLink
         onDiagnostic("hotspot interface confirmed iface=${selected.name} index=${selected.index} atNs=${System.nanoTime()}")
         val network = NetworkInterface.getByName(selected.name)
         val localInterface = LocalHotspotInterface(selected.name, selected.address,
@@ -177,6 +179,10 @@ class ManualHotspotManager(
             backend = WirelessHotspotBackend.MANUAL_HOTSPOT,
         )
     }
+
+    // CarLink: only the existing background observer polls this while starting up.
+    override fun connectionDiagnosticSnapshot(): String =
+        neighbor?.let { "association=not_exposed apArp=${it.sample()}" } ?: super.connectionDiagnosticSnapshot()
 
     override fun validateReady() {
         val expected = confirmed ?: throw WirelessStartupException(
