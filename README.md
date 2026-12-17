@@ -1,3 +1,7 @@
+> **CarLink Shiro** is a fork of [F-e-n-y-x/CarLink](https://github.com/F-e-n-y-x/CarLink).
+> See the [Shiro guide](docs/SHIRO.md) for local release builds, wireless changes and upstream updates.
+> The download links below refer to the original project.
+
 <div align="center">
 
 <picture>

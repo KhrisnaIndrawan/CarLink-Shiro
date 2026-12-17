@@ -79,6 +79,10 @@ android {
         missingDimensionStrategy("distribution", "github")
     }
 
+    if (defaultConfig.applicationId == "com.carlink.shiro") {
+        sourceSets.getByName("release").res.srcDir("src/shiro/res")
+    }
+
     // Only offline-mfi/ goes into the APK. Adding the whole private folder shipped release/ (the
     // signing key and its passwords) inside every APK from 1.0.0 to 1.0.7.
     localAuthenticationAssets?.let { dir ->

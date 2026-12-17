@@ -21,7 +21,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    ndkVersion = '28.2.13676358'
+    // CarLink: allow Shiro builds to use the same installed NDK as DiAuto.
+    ndkVersion = providers.gradleProperty('carlink.diplayNdkVersion').getOrElse('28.2.13676358')
     externalNativeBuild {
         ndkBuild {
             path = file('src/main/jni/Android.mk')

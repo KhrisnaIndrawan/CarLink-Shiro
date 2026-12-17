@@ -29,6 +29,7 @@ Thumbs.db
 *.jks
 *.keystore
 release-signing.properties
+release.password
 
 # Never commit credential containers or installable distribution artifacts.
 *.pk8

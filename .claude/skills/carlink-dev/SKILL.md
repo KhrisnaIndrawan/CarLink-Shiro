@@ -270,5 +270,6 @@ verify.
 Small commits with an imperative subject and a body explaining why. No Claude credit anywhere:
 no `Co-Authored-By` line, no "Generated with Claude Code" in commits, PRs, releases or issue
 replies (the user's rule, 2026-11-04). Run `$S test` and `$S build` before
-each commit; never push a commit that does not compile. The remote is the user's private repo
-`F-e-n-y-x/CarLink` (`git push` from `main`).
+each commit; never push a commit that does not compile. This checkout is the public Shiro fork.
+Use `origin` for `KhrisnaIndrawan/CarLink-Shiro` and fetch the original project from `upstream`.
+See [the Shiro guide](../../../docs/SHIRO.md) for release signing and updates.
