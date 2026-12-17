@@ -210,6 +210,9 @@ and never publishes.
 
 ## Merge upstream changes
 
+Check the [Shiro 1.0.22 review of upstream pull requests](SHIRO_UPSTREAM.md) for
+earlier ports, their source revisions and the parts that still need device tests.
+
 After a fresh clone, add the original project once.
 
 ```sh
