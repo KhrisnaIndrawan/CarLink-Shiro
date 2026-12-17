@@ -18,5 +18,7 @@ LOCAL_SRC_FILES := speex_echo_jni.c \
     speexdsp/kiss_fft.c speexdsp/kiss_fftr.c speexdsp/filterbank.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/speexdsp $(LOCAL_PATH)/speexdsp/include
 LOCAL_CFLAGS := -O2 -DFLOATING_POINT -DUSE_KISS_FFT -DEXPORT= -Wno-unused-parameter
+# Speex embeds __FILE__ in its fatal messages even when the APK strips debug sections.
+LOCAL_CFLAGS += -fmacro-prefix-map=$(LOCAL_PATH)=.
 LOCAL_LDLIBS := -lm
 include $(BUILD_SHARED_LIBRARY)

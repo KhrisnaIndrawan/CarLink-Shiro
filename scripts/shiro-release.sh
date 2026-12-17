@@ -59,6 +59,10 @@ if grep -qiE '^assets/(release/|.*\.(jks|keystore|p12|pfx|password)$|.*signing\.
     echo "Unexpected signing files in APK assets." >&2
     exit 1
 fi
+if unzip -p "$apk" 'lib/*/*.so' | LC_ALL=C grep -aF "$(pwd -P)/" >/dev/null; then
+    echo "Local build paths remain in native libraries. Check the NDK and stripReleaseDebugSymbols." >&2
+    exit 1
+fi
 
 asset="CarLink-Shiro-$version-release.apk"
 mkdir -p build/shiro

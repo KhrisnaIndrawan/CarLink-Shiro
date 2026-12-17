@@ -53,6 +53,8 @@ androidComponents {
 
 android {
     namespace = "com.carlink.app"
+    // The packaging task needs the same installed NDK to strip local paths from native libraries.
+    providers.gradleProperty("carlink.diplayNdkVersion").orNull?.let { ndkVersion = it }
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
