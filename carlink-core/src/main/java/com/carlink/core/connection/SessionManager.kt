@@ -9,6 +9,7 @@ import com.carlink.core.core.Engine
 import com.carlink.core.core.PhoneKind
 import com.carlink.core.core.Transport
 import com.carlink.core.settings.WirelessPath
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.shilapi.xcertplay.network.WirelessStartupPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,6 +109,7 @@ sealed interface SessionState {
             val reason: FailureReason,
             val stage: ProgressStage = ProgressStage.WAITING_FOR_PHONE,
             val detail: String? = null,
+            val signal: CarPlayRetrySignal? = null,
         ) : Phase
         data object Connected : Phase
     }
@@ -1059,7 +1061,7 @@ class SessionManager(
                 val detail = event.detail ?: event.reason.retryText(plan.engine)
                 note("${plan.engine} retrying at ${a.stage} (attempt ${event.attempt}, ${event.reason}: $detail)")
                 val lost = current.phase == SessionState.Phase.Connected
-                _state.value = current.copy(phase = SessionState.Phase.Retrying(event.attempt, event.reason, a.stage, detail),
+                _state.value = current.copy(phase = SessionState.Phase.Retrying(event.attempt, event.reason, a.stage, detail, event.signal),
                     stageMillis = if (lost) emptyMap() else current.stageMillis, connectedAt = if (lost) null else current.connectedAt)
                 armWatchdog()
             }

@@ -9,6 +9,7 @@ import com.carlink.core.core.LinkStage
 import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.PhoneKind
 import com.carlink.core.core.Transport
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.carlink.core.settings.WirelessPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -984,6 +985,14 @@ class SessionManagerTest {
         assertEquals("the same phone re-enumerating is left to the engine", null, m.pendingSwitch.value)
         m.onUsbPhone(PhoneKind.IPHONE, "iPhone B", second); idle()
         assertEquals("iPhone B", m.pendingSwitch.value?.phoneName)
+    }
+
+    @Test fun anActiveCarPlayDropKeepsItsSignalOnTheRetryPhase() {
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Connected); idle()
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.LINK_TOO_WEAK, signal = CarPlayRetrySignal.EVENT_IO_FAILED)); idle()
+        assertEquals(CarPlayRetrySignal.EVENT_IO_FAILED, (active(m).phase as SessionState.Phase.Retrying).signal)
     }
 
     @Test fun aTryAgainTapDuringTheEnginesOwnRetryDialIsIgnored() {

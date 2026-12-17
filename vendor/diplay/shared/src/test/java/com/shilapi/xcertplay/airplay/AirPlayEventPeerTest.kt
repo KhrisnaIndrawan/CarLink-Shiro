@@ -50,6 +50,7 @@ class AirPlayEventPeerTest {
                 mfi = null,
                 listener = object : AirPlaySessionListener {
                     override fun onDebugLog(message: String) { logs += message }
+                    override fun onSessionEnded(session: AirPlaySession) { logs += "onSessionEnded ${session.endSignal}" }
                 },
                 media = object : AirPlayMediaHandler {},
             )
@@ -80,6 +81,7 @@ class AirPlayEventPeerTest {
         eventPeer(session) { }
         awaitLog("airplay event connection closed ")
         assertTrue(logs.toString(), logs.contains("airplay event connection closed reason=peer EOF"))
+        awaitLog("onSessionEnded EVENT_PEER_EOF")
     }
 
     @Test
@@ -89,6 +91,7 @@ class AirPlayEventPeerTest {
         awaitLog("airplay event connection closed ")
         assertTrue(logs.toString(), logs.any { Regex("airplay event decrypt failed encrypted=34 error=[A-Za-z]+").matches(it) })
         assertTrue(logs.toString(), logs.contains("airplay event connection closed reason=decrypt failed"))
+        awaitLog("onSessionEnded EVENT_DECRYPT_FAILED")
     }
 
     @Test
@@ -97,6 +100,7 @@ class AirPlayEventPeerTest {
         awaitLog("airplay event connection closed ")
         assertTrue(logs.toString(), logs.any { it.startsWith("airplay event I/O failed error=SocketException: ") })
         assertTrue(logs.toString(), logs.contains("airplay event connection closed reason=I/O failed"))
+        awaitLog("onSessionEnded EVENT_IO_FAILED")
     }
 
     @Test
@@ -116,6 +120,7 @@ class AirPlayEventPeerTest {
             awaitLog("airplay event connection closed ")
         }
         assertTrue(logs.toString(), logs.contains("airplay event connection closed reason=session closed"))
+        awaitLog("onSessionEnded SESSION_ENDED")
         assertTrue(logs.toString(), logs.none { it.startsWith("airplay event I/O failed") })
     }
 

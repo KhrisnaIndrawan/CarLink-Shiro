@@ -125,6 +125,8 @@ class AirPlaySession(
 
     private val closed = AtomicBoolean(false)
     internal val isClosed: Boolean get() = closed.get()
+    @Volatile var endSignal: CarPlayRetrySignal = CarPlayRetrySignal.SESSION_ENDED
+        private set
     // CarLink: AIRPLAY_TIMING, counted from the TCP accept (this session's creation).
     private val createdNanos = System.nanoTime()
     private var lastResponseNanos = createdNanos
@@ -192,8 +194,12 @@ class AirPlaySession(
         }
     }
 
-    override fun close() {
+    override fun close() = closeWithSignal(CarPlayRetrySignal.SESSION_ENDED)
+
+    private fun closeWithSignal(signal: CarPlayRetrySignal) {
         if (!closed.compareAndSet(false, true)) return
+        // Only the winner of the close race can supply the signal for onSessionEnded.
+        endSignal = signal
         videoControlStreamIds = emptySet()
         mainScreenToken = null
         clearClusterContent()
@@ -1061,7 +1067,7 @@ class AirPlaySession(
     }
 
     private fun runEventRead(socket: Socket) {
-        var endReason: String? = null
+        var endReason = CarPlayRetrySignal.SESSION_ENDED
         try {
             val input = BufferedInputStream(socket.getInputStream())
             val output = BufferedOutputStream(socket.getOutputStream())
@@ -1072,7 +1078,7 @@ class AirPlaySession(
                 val count = input.read(buffer)
                 if (count < 0) {
                     // Not the iPhone's EOF when DiPlay is closing the session itself.
-                    if (!closed.get()) endReason = "peer EOF"
+                    if (!closed.get()) endReason = CarPlayRetrySignal.EVENT_PEER_EOF
                     break
                 }
                 val cipher = eventCipher ?: break
@@ -1082,7 +1088,7 @@ class AirPlaySession(
                 } catch (error: Exception) {
                     Log.e(TAG, "airplay event decrypt failed encrypted=${encrypted.size}", error)
                     reportLog(StreamEndDiagnostics.eventDecryptFailed(encrypted.size, error))
-                    endReason = "decrypt failed"
+                    endReason = CarPlayRetrySignal.EVENT_DECRYPT_FAILED
                     break
                 }
                 encrypted = decrypted.rest
@@ -1109,15 +1115,15 @@ class AirPlaySession(
                 // A read, the write of a reply, or a message that does not parse.
                 Log.e(TAG, "airplay event I/O failed", error)
                 reportLog(StreamEndDiagnostics.eventIoFailed(error))
-                endReason = "I/O failed"
+                endReason = CarPlayRetrySignal.EVENT_IO_FAILED
             }
         } finally {
-            debugLog(StreamEndDiagnostics.eventConnectionClosed(endReason ?: "session closed"))
+            debugLog(StreamEndDiagnostics.eventConnectionClosed(endReason.eventDescription ?: "session closed"))
             videoPlaybackAvailability.setEventReady(false)
             if (eventSocket === socket) eventSocket = null
             eventCipher = null
             safeClose(socket)
-            if (!closed.get()) close()
+            if (!closed.get()) closeWithSignal(endReason)
         }
     }
 

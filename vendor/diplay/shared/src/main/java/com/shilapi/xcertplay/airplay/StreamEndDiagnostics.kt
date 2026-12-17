@@ -1,5 +1,15 @@
 package com.shilapi.xcertplay.airplay
 
+/** Fixed codes for the reconnect that the host actually scheduled. No exception or socket text. */
+enum class CarPlayRetrySignal(internal val eventDescription: String? = null) {
+    EVENT_PEER_EOF("peer EOF"),
+    EVENT_DECRYPT_FAILED("decrypt failed"),
+    EVENT_IO_FAILED("I/O failed"),
+    SESSION_ENDED,
+    TRANSPORT_ERROR,
+    DISPLAY_CHANGE,
+}
+
 /**
  * Report lines that say why a CarPlay screen stream or the event channel ended (#1378).
  *

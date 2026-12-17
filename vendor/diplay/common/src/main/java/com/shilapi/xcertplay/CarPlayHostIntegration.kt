@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.view.View
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 
@@ -129,6 +130,7 @@ object CarPlayHostIntegration {
             val delayMillis: Long,
             val failure: CarPlayStatus.Failed?,
             val reason: String,
+            val signal: CarPlayRetrySignal? = null,
         ) : HostState
 
         /**

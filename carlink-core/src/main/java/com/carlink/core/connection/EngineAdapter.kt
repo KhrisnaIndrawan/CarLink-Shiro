@@ -4,6 +4,7 @@ import android.content.Intent
 import com.carlink.core.core.Engine
 import com.carlink.core.core.Transport
 import com.carlink.core.settings.WirelessPath
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 
 /**
  * The contract between [SessionManager] (one session, one engine at a time, path policy,
@@ -118,7 +119,12 @@ sealed interface AdapterEvent {
      * The engine is retrying on its own after [reason]; not a failure yet. [detail] says what
      * happened in the driver's terms ("the iPhone did not answer over Bluetooth").
      */
-    data class Retrying(val attempt: Int, val reason: FailureReason, val detail: String? = null) : AdapterEvent
+    data class Retrying(
+        val attempt: Int,
+        val reason: FailureReason,
+        val detail: String? = null,
+        val signal: CarPlayRetrySignal? = null,
+    ) : AdapterEvent
 
     /** Projection is up (first frame shown). */
     data object Connected : AdapterEvent

@@ -339,9 +339,9 @@ class CarPlaySessionTracker(
         }
         val detail = if (dialMissed) "the iPhone did not answer over Bluetooth" else null
         // DiPlay's startup budget bounds these and ends in RetriesStopped (F1).
-        if (state.maxAttempts != null) return listOf(AdapterEvent.Retrying(state.attempt, failure.reason, detail))
+        if (state.maxAttempts != null) return listOf(AdapterEvent.Retrying(state.attempt, failure.reason, detail, state.signal))
         unboundedRetries += 1
-        if (unboundedRetries <= maxUnboundedRetries) return listOf(AdapterEvent.Retrying(unboundedRetries, failure.reason, detail))
+        if (unboundedRetries <= maxUnboundedRetries) return listOf(AdapterEvent.Retrying(unboundedRetries, failure.reason, detail, state.signal))
         // A phone that was projecting and is now unreachable has left (§4: DiPlay has no
         // auto-reconnect beyond its own loop); anything else is a failure.
         val phoneGone = everConnected && failure.reason in setOf(FailureReason.BLUETOOTH, FailureReason.USB, FailureReason.LINK_TOO_WEAK)

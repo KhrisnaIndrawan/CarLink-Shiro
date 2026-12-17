@@ -2,6 +2,7 @@ package com.carlink.core.connection
 
 import com.carlink.core.core.Transport
 import com.shilapi.xcertplay.CarPlayHostIntegration.HostState
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.transport.BluetoothLinkCheck
 import com.shilapi.xcertplay.transport.BluetoothRadioCheck
@@ -145,6 +146,15 @@ class CarPlayEventMappingTest {
         tracker.onStatus(CarPlayStatus.ConnectingBluetooth)
         assertEquals(listOf(AdapterEvent.Failed(FailureReason.BLUETOOTH, rfcomm.message)),
             tracker.onHostState(HostState.Retrying(3, null, 8_000L, rfcomm, "r")))
+    }
+
+    @Test fun aCarPlayRetryCarriesTheEventSignalWithoutTheFreeTextReason() {
+        val tracker = CarPlaySessionTracker(Transport.WIRELESS)
+        tracker.started()
+        tracker.onHostState(HostState.FirstFrame)
+        val host = HostState.Retrying(1, null, 2_000L, null, "arbitrary transport message", CarPlayRetrySignal.EVENT_PEER_EOF)
+        assertEquals(listOf(AdapterEvent.Retrying(1, FailureReason.LINK_TOO_WEAK,
+            signal = CarPlayRetrySignal.EVENT_PEER_EOF)), tracker.onHostState(host))
     }
 
     @Test fun aPhoneThatLeavesAfterProjectingEndsTheSession() {

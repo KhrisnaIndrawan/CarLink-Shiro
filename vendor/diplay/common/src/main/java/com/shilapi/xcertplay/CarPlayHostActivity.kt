@@ -91,6 +91,7 @@ import com.shilapi.xcertplay.airplay.AirPlayIcon
 import com.shilapi.xcertplay.airplay.CarPlayClusterDisplay
 import com.shilapi.xcertplay.airplay.AirPlaySafeArea
 import com.shilapi.xcertplay.airplay.AirPlaySession
+import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.SafeAreaRect
@@ -1399,7 +1400,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             applyClusterTurnOverlay()
             if (CarPlayBackgroundSession.active && requestedSmallWindowForStream != null &&
                 requestedSmallWindowForStream != smallWindowActive()) {
-                reconnectAfterLoss("Cluster small-window navi ${if (smallWindowActive()) "on" else "off"}")
+                reconnectForDisplayChange("Cluster small-window navi ${if (smallWindowActive()) "on" else "off"}")
             }
         }
     }
@@ -1419,7 +1420,7 @@ open class CarPlayHostActivity : ComponentActivity() {
                 appendLog("Cluster map: instrument switched to ${if (state.smallWindow) "small" else "full"} window; stream requested=$requestedSmallWindowForStream")
                 if (CarPlayBackgroundSession.active && ClusterActivityState.shouldReconnectSmallWindowStream(
                         previous, state, requestedSmallWindowForStream)) {
-                    reconnectAfterLoss("Cluster small-window navi ${if (state.smallWindow) "on" else "off"}")
+                    reconnectForDisplayChange("Cluster small-window navi ${if (state.smallWindow) "on" else "off"}")
                 }
             }
         }
@@ -1627,7 +1628,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             if (AdbClusterRouter.enabled(this) && ClusterActivityOutput.hasConfirmedRoute() &&
                 !adbClusterConfigured && controller != null) {
                 ClusterActivityOutput.setStreamActive(false)
-                reconnectAfterLoss("DiLink 4 cluster confirmed; requesting its native stream")
+                reconnectForDisplayChange("DiLink 4 cluster confirmed; requesting its native stream")
             } else if (clusterOutputReady() && !playerMode()) sink?.setSurface(SCREEN_TYPE_ALT, surface)
         }
         updateClusterMapShown()
@@ -1647,7 +1648,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             appendLog("Cluster map: display ${display.name} appeared")
             ensureClusterPresentation()
             if (controller != null && !clusterStreamOnDisplay) {
-                reconnectAfterLoss("Cluster display appeared; requesting its stream")
+                reconnectForDisplayChange("Cluster display appeared; requesting its stream")
             }
         }
         override fun onDisplayRemoved(displayId: Int) = Unit
@@ -5577,7 +5578,7 @@ open class CarPlayHostActivity : ComponentActivity() {
                     if (AirPlayPersistence.loadClusterSmallWindowMode(this@CarPlayHostActivity) == CLUSTER_SMALL_WINDOW_AUTO &&
                         requestedSmallWindowForStream != null &&
                         requestedSmallWindowForStream != smallWindowActive()) {
-                        reconnectAfterLoss("Cluster small-window navi ${if (smallWindowActive()) "on" else "off"}")
+                        reconnectForDisplayChange("Cluster small-window navi ${if (smallWindowActive()) "on" else "off"}")
                     }
                     if (menuOpen) return@runOnUiThread
                     appendLog("AirPlay session active")
@@ -5626,7 +5627,7 @@ open class CarPlayHostActivity : ComponentActivity() {
                     ClusterActivityOutput.setStreamActive(false)
                     setConnectionStage(R.string.carplay_session_ended_reconnecting)
                     appendLog("AirPlay session ended; reconnecting from scratch")
-                    reconnectAfterLoss("AirPlay session ended")
+                    reconnectAfterLoss("AirPlay session ended", signal = session.endSignal)
                 }
             }
 
@@ -5644,7 +5645,7 @@ open class CarPlayHostActivity : ComponentActivity() {
                     ClusterActivityOutput.setStreamActive(false)
                     setConnectionStage(R.string.transport_error_reconnecting)
                     appendLog("CarPlay transport error: $message; reconnecting from scratch")
-                    reconnectAfterLoss("CarPlay transport error: $message")
+                    reconnectAfterLoss("CarPlay transport error: $message", signal = CarPlayRetrySignal.TRANSPORT_ERROR)
                 }
             }
 
@@ -6371,12 +6372,16 @@ open class CarPlayHostActivity : ComponentActivity() {
             reason.contains("RFCOMM", ignoreCase = true) ||
             reason.contains("Bluetooth connect", ignoreCase = true)
 
+    private fun reconnectForDisplayChange(reason: String) =
+        reconnectAfterLoss(reason, signal = CarPlayRetrySignal.DISPLAY_CHANGE)
+
     private fun reconnectAfterLoss(
         reason: String,
         startupFailure: WirelessStartupFailure? = null,
         englishReason: String = reason,
         failure: CarPlayStatus.Failed? = null, // CarLink: for HostState
         knownCause: ConnectionFailureCause? = failure?.knownCause,
+        signal: CarPlayRetrySignal? = null,
     ) {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         // Also when a retry is already pending and this loss is dropped: that retry must not skip.
@@ -6429,7 +6434,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         CarPlayHostIntegration.publishHostState(CarPlayHostIntegration.HostState.Retrying( // CarLink
             attempt = if (startupDelay != null) startupRetryBudget.retries else reconnectAttempts,
             maxAttempts = if (startupDelay != null) WirelessStartupPolicy.MAX_STARTUP_RETRIES else null,
-            delayMillis = delayMillis, failure = failure, reason = englishReason))
+            delayMillis = delayMillis, failure = failure, reason = englishReason, signal = signal))
         val controlRunsAtFailure = controlRunningCount
         val retry = Runnable {
             reconnectScheduled = false
