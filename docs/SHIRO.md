@@ -39,10 +39,14 @@ ZLink took the phone. A missing or disabled ZLink app needs no action.
    survives restarts and removing CarLink. ZLink stays installed with its data.
    Approving Android's debugging prompt gives CarLink shell access to the head unit.
    Use **Cancel** or **App info** if you prefer to manage the app yourself.
-3. Check that the row says **Disabled**. Try a fresh connection with the same
-   phone and network. If the stereo loses Bluetooth, return to the same row,
-   tap **Enable ZLink**, then open ZLink if needed. Keep access to this control
-   until you have tested the stereo after a restart.
+3. Check that the row says **Disabled**. Leave the stereo powered on for about
+   15 seconds before restarting or turning off the ignition. Android 9
+   [delays saving package changes](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-9.0.0_r1/services/core/java/com/android/server/pm/PackageManagerService.java#L2293-L2301)
+   by [10 seconds](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-9.0.0_r1/services/core/java/com/android/server/pm/PackageManagerService.java#L1331).
+   A power cut during that window can undo a change Android has already reported.
+4. Try a fresh connection with the same phone and network. If the stereo loses
+   Bluetooth, return to the same row, tap **Enable ZLink**, and open ZLink if
+   needed. Allow the same time for Android to save the restored state.
 
 CarLink uses its existing local ADB client on the head unit's loopback interface
 (`127.0.0.1:5555`). It does not start ADB, request root, or enable network debugging.
@@ -57,8 +61,8 @@ commands for a default-enabled Shiro installation.
 | Restore default | `adb shell pm default-state --user 0 com.zjinnova.zlink` |
 
 For an explicitly enabled app, restore with `pm enable` instead of
-`pm default-state`. CarLink remembers that
-distinction for its own changes. For a user-disabled package without a saved
+`pm default-state`. CarLink remembers that distinction for its own changes.
+For a user-disabled package without a saved
 default, **Enable** explicitly enables it. The other supported package is
 `com.zjinnova.zlink5`. Other profiles and system-managed states use App info.
 

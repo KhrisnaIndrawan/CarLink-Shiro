@@ -396,7 +396,7 @@
     <string name="carlink_zlink_consent">CarLink uses local ADB to change %1$s. Approving Android’s debugging prompt gives CarLink shell access to the head unit. Only do this while parked.</string>
     <string name="carlink_zlink_busy">Disconnect the phone in CarLink before changing %1$s.</string>
     <string name="carlink_zlink_manual">Check %1$s in Android’s App info. CarLink can only change an available app on the main user profile.</string>
-    <string name="carlink_zlink_working">Checking %1$s. If Android asks, review the debugging request on this screen.</string>
+    <string name="carlink_zlink_working">Checking %1$s. If Android asks, review the debugging request. If you declined, tap Cancel here to stop waiting.</string>
     <string name="carlink_zlink_changed">The app changed. Close this sheet and check its status again.</string>
     <string name="carlink_zlink_no_adb">Local ADB is unavailable. Check App info or run this command from an authorized computer. Force stop is temporary.</string>
     <string name="carlink_zlink_denied">Debugging was not approved. Use App info or run this command from an authorized computer.</string>
@@ -404,8 +404,8 @@
     <string name="carlink_zlink_command" translatable="false">adb shell %1$s</string>
     <string name="carlink_zlink_off_title">%1$s disabled</string>
     <string name="carlink_zlink_on_title">%1$s enabled</string>
-    <string name="carlink_zlink_disabled">%1$s stays off until you enable it again. If the stereo’s Bluetooth stops working, turn it back on here.</string>
-    <string name="carlink_zlink_enabled">Open %1$s when you want to use it again.</string>
+    <string name="carlink_zlink_disabled">Keep the stereo on for 15 seconds so Android can save the change. If Bluetooth stops working, enable %1$s again here.</string>
+    <string name="carlink_zlink_enabled">Keep the stereo on for 15 seconds so Android can save the change. Open %1$s when you want to use it again.</string>
     <string name="carlink_settings_other_apps_title">Check %1$s</string>
     <string name="carlink_settings_other_apps_detail">If another app connects to your phone first, review it in App info.</string>
     <string name="carlink_settings_daynight_projection">CarPlay and Android Auto</string>
