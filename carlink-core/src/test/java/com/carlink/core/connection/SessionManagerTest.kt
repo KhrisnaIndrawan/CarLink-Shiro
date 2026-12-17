@@ -1099,6 +1099,23 @@ class SessionManagerTest {
         assertEquals(SessionState.Phase.Connected, active(m).phase)
     }
 
+    @Test fun hotspotBackstopAfterRepeatedFirstTcpTimeoutsKeepsTheWifiDiagnosis() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Progress(2, 4, ProgressStage.HANDSHAKE)); idle()
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        repeat(2) { retry ->
+            advance(30_000)
+            carPlay.emit(AdapterEvent.Retrying(retry + 1, FailureReason.PHONE_NEVER_REACHED_CAR)); idle()
+        }
+        advance(30_500)
+        val failed = m.state.value as SessionState.Failed
+        assertEquals(ProgressStage.JOINING_WIFI, failed.stage)
+        assertEquals(FailureReason.PHONE_NEVER_REACHED_CAR, failed.reason)
+        assertEquals(1, starts.size)
+    }
+
     @Test fun carPlayHotspotStillHasABoundedWaitWhenThePhoneNeverArrives() {
         paths = listOf(WirelessPath.CAR_HOTSPOT)
         val m = manager()

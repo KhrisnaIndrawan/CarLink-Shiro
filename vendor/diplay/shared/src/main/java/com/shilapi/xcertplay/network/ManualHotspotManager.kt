@@ -115,13 +115,20 @@ class ManualHotspotManager(
                 ?: HotspotInterfaceBssid.read(selected.name))
         val connectionFrequency = if (companion) null else frequencyFromConnectionInfo()
         val scanFrequency = if (companion) null else frequencyFromScanResult(localInterface)
-        val channel = observedManualHotspotChannel(
+        val observedChannel = observedManualHotspotChannel(
             apChannel = apConfiguration?.channel ?: 0,
             connectionFrequencyMHz = connectionFrequency,
             scanFrequencyMHz = scanFrequency,
             apFrequencyMHz = apConfiguration?.frequencyMHz,
         )
+        // CarLink: Android 9 often reports channel 0 for a car AP configured on Auto.
+        // Read that AP only. Never change its configuration or fall back to the station.
+        val driverFrequency = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P)
+            LegacyHotspotRadio.manualFrequency(selected.name, companion, observedChannel) else null
+        val channel = driverFrequency?.let(::wifiFrequencyMhzToChannel) ?: observedChannel
+        if (driverFrequency != null) onDiagnostic("Manual hotspot driver frequencyMHz=$driverFrequency channel=$channel")
         val frequencyMHz = when {
+            driverFrequency != null -> driverFrequency
             apConfiguration?.frequencyMHz != null -> apConfiguration.frequencyMHz
             connectionFrequency != null -> connectionFrequency
             scanFrequency != null -> scanFrequency

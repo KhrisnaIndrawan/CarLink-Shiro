@@ -62,6 +62,7 @@ import com.shilapi.xcertplay.network.WifiScanPause
 import com.shilapi.xcertplay.network.WirelessHotspotInfo
 import com.shilapi.xcertplay.network.WirelessHotspotBackend
 import com.shilapi.xcertplay.network.WirelessHotspotManager
+import com.shilapi.xcertplay.network.retryWithAutoChannel // CarLink
 import com.shilapi.xcertplay.network.WirelessInterfaceDiagnostics
 import com.shilapi.xcertplay.network.WirelessReceiveDiagnostics
 import com.shilapi.xcertplay.network.WirelessStartupPolicy
@@ -1950,6 +1951,11 @@ class CarPlayController(
                 timeoutMillis = controlLoopTimeoutMillis(),
                 keepAliveAfterDeadline = { keepBluetoothControlAlive(generation) },
                 beforeStartSession = { startedHotspot?.validateReady() },
+                // CarLink: change only the unverified channel hint on a silent Pie retry.
+                retryWithAutoChannel = {
+                    hotspotInfo.retryWithAutoChannel(Build.VERSION.SDK_INT, config.wifiP2pPreferredChannel,
+                        wirelessTimeline.peerSeen())
+                },
                 onStartSessionSent = {
                     wirelessAirPlayHandshake.noteStartSession(generation)
                     watchdog.startSessionSent(it.sentAtNanos)

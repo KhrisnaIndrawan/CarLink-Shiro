@@ -54,6 +54,8 @@ class WifiP2pGroupManager(
     private val stableIdentity: Boolean = false,
     /** CarLink: the car's name the stable group name ends with. */
     private val carName: String? = null,
+    // CarLink: Android 9 does not expose WifiP2pGroup.frequency.
+    private val legacyGroupFrequency: (String) -> Int? = { LegacyHotspotRadio.readP2p(it) },
 ) : WirelessHotspotManager {
     init {
         require(WifiP2pChannels.isValid(preferredChannel)) { "Unsupported Wi-Fi Direct channel: $preferredChannel" }
@@ -368,9 +370,11 @@ class WifiP2pGroupManager(
             if (!ownership.edit().putString("owned_ssid", group.ssid).commit()) {
                 throw IOException("Could not record Wi-Fi P2P group ownership")
             }
+            // CarLink: an accepted request is only a hint. Check manual choices against a
+            // measured Pie group just as we do against the framework frequency on Android 10+.
             diagnostic("Wi-Fi P2P ready mode=${creation.mode} band=${group.bandLabel} channel=${group.channel} " +
-                "frequencyMHz=${group.frequencyMHz} verified=${!legacyChannels}")
-            if (legacyChannels) {
+                "frequencyMHz=${group.frequencyMHz ?: "unknown"} verified=${group.frequencyMHz != null}")
+            if (group.frequencyMHz == null) {
                 diagnostic("Wi-Fi P2P channel requestedMHz=${creation.frequencyMHz ?: "auto"} " +
                     "actualMHz=unavailable matched=unverified")
             } else {
@@ -739,20 +743,24 @@ class WifiP2pGroupManager(
                 continue
             }
 
-            val requestedChannel = creation.frequencyMHz
-                ?.let(WifiP2pLegacyChannels::operatingChannelFor) ?: UNKNOWN_CHANNEL
+            // CarLink: some Pie drivers accept a pin and then choose a different channel.
+            // Send the observed channel in iAP2. Keep the accepted hint on unsupported radios.
+            val observed = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P)
+                legacyGroupFrequency(interfaceName) else null
+            val channelHint = observed?.let(::wifiFrequencyMhzToChannel)
+                ?: creation.frequencyMHz?.let(WifiP2pLegacyChannels::operatingChannelFor) ?: UNKNOWN_CHANNEL
             return WirelessHotspotInfo(
                 ssid = networkName,
                 passphrase = passphrase,
                 security = groupSecurity(group),
-                channel = requestedChannel,
-                frequencyMHz = creation.frequencyMHz,
+                channel = channelHint,
+                frequencyMHz = observed,
                 bssid = interfaceHardwareAddress(interfaceName)
                     ?: group.owner?.deviceAddress?.takeIf { it.isNotBlank() },
                 interfaceName = interfaceName,
                 hostAddress = hostAddress,
-                bandLabel = if (requestedChannel == UNKNOWN_CHANNEL) "Auto"
-                    else WifiP2pLegacyChannels.bandLabelFor(requestedChannel),
+                bandLabel = if (channelHint == UNKNOWN_CHANNEL) "Auto"
+                    else WifiP2pLegacyChannels.bandLabelFor(channelHint),
                 backend = WirelessHotspotBackend.WIFI_P2P,
                 identityDetail = identityDetail, // CarLink
             )

@@ -77,6 +77,8 @@ class CarPlayAdapter internal constructor(
 
     /** Both AP paths may repeat StartSession. Only Wi-Fi Direct has a group client list. */
     private val linkWatch = CarPlayLinkWatch()
+    private val pieDirect: Boolean
+        get() = Build.VERSION.SDK_INT == Build.VERSION_CODES.P && plan?.path == WirelessPath.WIFI_DIRECT
     private var watching = false
     private val clientsListener: (Int, Int) -> Unit = { clients, leased ->
         main.post {
@@ -112,7 +114,12 @@ class CarPlayAdapter internal constructor(
         override fun run() {
             if (!watching) return
             val now = SystemClock.uptimeMillis()
-            if (linkWatch.startAgain(now, carHotspot = plan?.path == WirelessPath.CAR_HOTSPOT)) {
+            val silentRetry = when {
+                plan?.path == WirelessPath.CAR_HOTSPOT -> CarPlayLinkWatch.HOTSPOT_RETRY_MILLIS
+                pieDirect -> CarPlayLinkWatch.NOT_JOINED_MILLIS
+                else -> null
+            }
+            if (linkWatch.startAgain(now, silentRetry)) {
                 EventLog.add("CarLink", "${plan?.path} still waiting for AirPlay TCP, requesting StartSession once more")
                 startAgainWanted.set(true)
             }
@@ -161,7 +168,8 @@ class CarPlayAdapter internal constructor(
         if (plan.transport == Transport.WIRELESS &&
             (plan.path == WirelessPath.WIFI_DIRECT || plan.path == WirelessPath.CAR_HOTSPOT)) {
             // The watch's own 9 s ended joins the manager's switch window had promised 25 s (2026-12-02 #s22).
-            linkWatch.notJoinedMillis = maxOf(CarPlayLinkWatch.NOT_JOINED_MILLIS, plan.joinGraceMillis)
+            val joinWindow = if (pieDirect) CarPlayLinkWatch.PIE_JOIN_MILLIS else CarPlayLinkWatch.NOT_JOINED_MILLIS
+            linkWatch.notJoinedMillis = maxOf(joinWindow, plan.joinGraceMillis)
             watching = true
             if (plan.path == WirelessPath.WIFI_DIRECT) hooks.watchClients(clientsListener)
             armLinkWatch()
@@ -231,8 +239,9 @@ class CarPlayAdapter internal constructor(
         val tracker = tracker ?: return
         if (listener == null) return
         if (watching) {
-            // A manual hotspot has no P2P broadcasts. Discovery on the AP is evidence of a join.
-            val observed = if (plan?.path == WirelessPath.CAR_HOTSPOT && phase == WirelessStartupTimeline.Phase.PEER_MDNS)
+            // Discovery on our bound interface also confirms a join when Pie's client list is empty.
+            val observed = if ((pieDirect || plan?.path == WirelessPath.CAR_HOTSPOT) &&
+                phase == WirelessStartupTimeline.Phase.PEER_MDNS)
                 WirelessStartupTimeline.Phase.PEER_ASSOCIATED else phase
             linkWatch.onMilestone(observed, SystemClock.uptimeMillis())
             if (phase == WirelessStartupTimeline.Phase.TCP_ACCEPTED ||

@@ -59,7 +59,7 @@ class WifiP2pLegacyGroupManagerTest {
             assertEquals(1, radio.systemCreations)
             assertEquals("DIRECT-legacy-test", info.ssid)
             assertEquals(149, info.channel)
-            assertEquals(5745, info.frequencyMHz)
+            assertNull(info.frequencyMHz) // CarLink: accepted hint, no measured frequency.
             assertEquals("5 GHz", info.bandLabel)
             assertTrue(logs.any { it.contains("legacy channel applied channel=149 frequencyMHz=5745") })
             assertTrue(logs.any { it.contains("verified=false") })
@@ -67,6 +67,45 @@ class WifiP2pLegacyGroupManagerTest {
             manager.onCarPlayConfirmed()
         }
         assertNull(memory.getString("confirmed", null))
+    }
+
+    // CarLink: exercise Pie's actual group, including a driver ignoring an accepted request.
+    @Test fun automaticStartAlignsWithStationButSendsActualGroupChannelToThePhone() {
+        val logs = mutableListOf<String>()
+        shadowOf(context.getSystemService(WifiManager::class.java).connectionInfo).setFrequency(5200)
+        WifiP2pGroupManager(context, logs::add, legacyGroupFrequency = { iface ->
+            assertEquals("p2p0", iface)
+            2437
+        }).use { manager ->
+            val info = background { manager.start(5000) }
+            assertEquals(listOf(40), radio.channelRequests)
+            assertEquals(1, radio.systemCreations)
+            assertEquals(6, info.channel)
+            assertEquals(2437, info.frequencyMHz)
+            assertEquals("2.4 GHz", info.bandLabel)
+            assertTrue(logs.any { it.contains("requestedMHz=5200 actualMHz=2437 matched=false") })
+            manager.onCarPlayConfirmed()
+        }
+        assertNull(memory.getString("confirmed", null))
+    }
+
+    @Test fun automaticStartCanObserveTheDefaultGroupAfterTheDriverRefusesPins() {
+        radio.rejectChannels = true
+        WifiP2pGroupManager(context, legacyGroupFrequency = { 5745 }).use { manager ->
+            val info = background { manager.start(8000) }
+            assertEquals(149, info.channel)
+            assertEquals(5745, info.frequencyMHz)
+            assertEquals(1, radio.systemCreations)
+        }
+    }
+
+    @Test fun ignoredExplicitChannelIsReportedAndCleanedUp() {
+        WifiP2pGroupManager(context, preferredChannel = 149, legacyGroupFrequency = { 5180 }).use { manager ->
+            val error = failure { manager.start(5000) }
+            assertTrue(error.message!!.contains("selected channel 36"))
+        }
+        assertEquals(listOf(149, 0), radio.channelRequests)
+        assertNull(radio.group)
     }
 
     @Test fun automaticStartPinsFiveGhzAndKeepsItsChannelUnknownWhenTheFrameworkRefuses() {

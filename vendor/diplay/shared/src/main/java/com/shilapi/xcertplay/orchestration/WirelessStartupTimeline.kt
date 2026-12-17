@@ -65,6 +65,12 @@ class WirelessStartupTimeline(
         return line
     }
 
+    // CarLink: positive traffic is stronger evidence than Pie's empty group client list.
+    internal fun peerSeen(): Boolean = synchronized(lock) {
+        Phase.PEER_ASSOCIATED in seen || Phase.PEER_MDNS in seen || Phase.TCP_ACCEPTED in seen ||
+            Phase.SESSION_ACTIVE in seen || Phase.FIRST_FRAME in seen
+    }
+
     /** Maps the wireless iAP2 control client's progress lines to phases. */
     fun onIap2Progress(message: String) {
         when {

@@ -88,14 +88,15 @@ class CarPlayLinkWatchTest {
         assertNull(w.verdict(20_000))
     }
 
-    @Test fun silentRetryRequiresBothMessagesAndIsNeverSentOnDirectOrAfterTcp() {
+    @Test fun silentRetryRequiresBothMessagesAndAnExplicitDelayAndStopsAfterTcp() {
+        val delay = CarPlayLinkWatch.HOTSPOT_RETRY_MILLIS
         w.onMilestone(Phase.START_SESSION, 0)
-        assertFalse(w.startAgain(16_000, carHotspot = true))
+        assertFalse(w.startAgain(16_000, delay))
         w.onMilestone(Phase.WIFI_CONFIG, 17_000)
-        assertFalse(w.startAgain(20_000, carHotspot = true))
+        assertFalse(w.startAgain(20_000, delay))
         assertFalse(w.startAgain(33_000))
         w.onMilestone(Phase.TCP_ACCEPTED, 34_000)
-        assertFalse(w.startAgain(35_000, carHotspot = true))
+        assertFalse(w.startAgain(35_000, delay))
     }
 
     @Test fun resetStartsOver() {

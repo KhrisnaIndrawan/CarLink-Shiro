@@ -226,6 +226,57 @@ class CarPlayAdapterTest {
         assertEquals(null, hooks.clients)
     }
 
+    @Test @Config(sdk = [28]) fun pieGivesALateJoinOneMoreStartWithoutReplacingTheGroup() {
+        adapter.start(directPlan) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION); idle()
+        advance(8_500)
+        assertFalse(hooks.resend!!())
+        advance(2_776) // Shiro #2 had already stopped after 11.276 s.
+        assertTrue(events.last() is AdapterEvent.Progress)
+        assertTrue(hooks.resend!!())
+        hooks.clients!!(1, 0)
+        advance(3_500)
+        assertFalse(hooks.resend!!())
+        hooks.milestones!!(WirelessStartupTimeline.Phase.TCP_ACCEPTED)
+        hooks.host(HostState.FirstFrame); idle()
+        advance(18_000)
+        assertEquals(null, hooks.resend)
+        assertEquals(AdapterEvent.Connected, events.last())
+        assertEquals(1, hooks.opened.size)
+    }
+
+    @Test @Config(sdk = [28]) fun pieHonorsPeerDiscoveryEvenIfTheClientListStaysEmpty() {
+        adapter.start(directPlan) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION); idle()
+        advance(5_000)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.PEER_MDNS)
+        hooks.clients!!(0, 0)
+        advance(3_500)
+        assertTrue(hooks.resend!!())
+        advance(8_000)
+        assertTrue(events.last() is AdapterEvent.Progress)
+        assertFalse(hooks.resend!!())
+    }
+
+    @Test @Config(sdk = [28]) fun pieStillEndsASilentJoinAndPreservesLongerSwitchGrace() {
+        adapter.start(directPlan) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG); idle()
+        advance(14_500)
+        assertFalse(hooks.resend!!()) // no first StartSession to repeat
+        advance(1_000)
+        assertEquals(FailureReason.PHONE_DID_NOT_JOIN, (events.last() as AdapterEvent.Failed).reason)
+        assertEquals(null, hooks.resend)
+        hooks.session = false
+        adapter.start(directPlan.copy(joinGraceMillis = 25_000)) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG); idle()
+        advance(22_000)
+        assertTrue(events.last() is AdapterEvent.Progress)
+        advance(4_000)
+        assertEquals(FailureReason.PHONE_DID_NOT_JOIN, (events.last() as AdapterEvent.Failed).reason)
+    }
+
     @Test fun anIphoneGoneFromWifiAndBluetoothEndsTheSessionAfterTheGrace() {
         adapter.start(directPlan) { events += it }; idle()
         hooks.clients!!(1, 1); hooks.host(HostState.FirstFrame); idle()

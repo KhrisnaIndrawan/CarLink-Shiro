@@ -34,6 +34,7 @@ class Iap2WirelessControlClient(
         // Evaluated only in the authenticated control loop when its original deadline expires.
         // The caller must prove that the current CarPlay session is usable before keeping it alive.
         keepAliveAfterDeadline: () -> Boolean = { false },
+        retryWithAutoChannel: () -> Boolean = { false }, // CarLink: Pie automatic Wi-Fi Direct only
         onProgress: (String) -> Unit = {},
     ): Iap2WirelessControlResult {
         require(identification.wireless != null) {
@@ -97,7 +98,10 @@ class Iap2WirelessControlClient(
                 val again = WirelessStartupTimeline.startSessionAgain // CarLink
                     ?.takeIf { carPlayStartSessionsSent in 1 until MAX_CARPLAY_START_SESSION_SENDS } // CarLink
                 if (again?.invoke() == true) { // CarLink
-                    sendStartSession(endpoint, ::sendControl) {} // CarLink: the first one's watchdog stays
+                    // CarLink: keep the first send's deadline. Only the retry may omit the pin.
+                    val auto = retryWithAutoChannel()
+                    sendControl(carPlayStartSession(endpoint, autoChannel = auto))
+                    if (auto) onProgress("iap2 retry channel=auto after unverified Wi-Fi Direct hint")
                     carPlayStartSessionsSent++ // CarLink
                     onProgress(START_SESSION_AGAIN_PROGRESS) // CarLink
                 } // CarLink
@@ -290,12 +294,12 @@ class Iap2WirelessControlClient(
             )
 
         /** Wireless 0x4301 reply carrying the receiver address, port and pairing identity. */
-        fun carPlayStartSession(endpoint: Iap2WirelessCarPlayEndpoint): Iap2Frame =
+        fun carPlayStartSession(endpoint: Iap2WirelessCarPlayEndpoint, autoChannel: Boolean = false): Iap2Frame =
             Iap2CarPlayMessages.startSession(
                 wireless = Iap2WirelessSessionParameters(
                     ssid = endpoint.ssid,
                     passphrase = endpoint.passphrase,
-                    channel = endpoint.channel,
+                    channel = if (autoChannel) 0 else endpoint.channel, // CarLink: automatic search on retry
                     ipAddresses = endpoint.ipAddresses,
                     securityType = endpoint.securityWire, // CarLink: debug probe
                 ),

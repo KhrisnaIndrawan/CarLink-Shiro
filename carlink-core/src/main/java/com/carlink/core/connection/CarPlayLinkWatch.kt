@@ -16,7 +16,7 @@ class CarPlayLinkWatch {
     enum class Verdict {
         /** Authenticated and given the Wi-Fi details, but the iPhone never asked to start CarPlay. */
         NO_START_REQUEST,
-        /** Asked to start, but the iPhone never joined the car's Wi-Fi: its Wi-Fi is off (Settings). */
+        /** The iPhone received Wi-Fi details but no join could be confirmed. */
         NOT_JOINED,
         /** Joined and leased an address, but never opened AirPlay TCP. */
         NO_TCP,
@@ -82,16 +82,16 @@ class CarPlayLinkWatch {
      * 1.8 s before the iPhone rejoined; it joined, leased and never connected, while every start
      * whose iPhone was already on the network, and every cold start, connected.
      */
-    fun startAgain(now: Long, carHotspot: Boolean = false): Boolean {
+    fun startAgain(now: Long, silentRetryMillis: Long? = null): Boolean {
         val start = startAt ?: return false
         if (startedAgain || tcp || connected) return false
         val joined = associatedAt
         if (joined == null) {
-            // Manual APs can complete DHCP without any visible Bonjour traffic. Repeat only
-            // after both setup messages, halfway through the original TCP wait.
-            if (!carHotspot) return false
+            // A manual AP or Pie's P2P service may never report a client. Repeat only
+            // after both setup messages and without restarting the original TCP wait.
+            val delay = silentRetryMillis ?: return false
             val configured = wifiConfigAt ?: return false
-            if (now - maxOf(start, configured) < HOTSPOT_RETRY_MILLIS) return false
+            if (now - maxOf(start, configured) < delay) return false
         } else if (joined < start || now - (leasedAt ?: joined) < START_AGAIN_MILLIS) return false
         startedAgain = true
         return true
@@ -135,6 +135,8 @@ class CarPlayLinkWatch {
         const val NO_START_MILLIS = 4_000L
         /** Association took ≤ 5.1 s after the Wi-Fi details (a never-seen network: 3.3 s). */
         const val NOT_JOINED_MILLIS = 9_000L
+        /** Shiro #2 ended at the 9 s cutoff. Give Pie the full minimum Wi-Fi join window. */
+        const val PIE_JOIN_MILLIS = 15_000L
         /**
          * TCP came ≤ 2.8 s after the lease on a known network; a never-seen one needs longer (5 s cut
          * a first join on the Galaxy Tab, 2026-10-27 20:03:35, whose retry then worked).

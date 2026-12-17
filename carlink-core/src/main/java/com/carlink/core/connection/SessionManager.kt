@@ -1335,6 +1335,12 @@ class SessionManager(
      * then went quiet after our handshake failed did answer (#109): it is the handshake's failure.
      */
     private fun stallFailure(a: Attempt, stage: ProgressStage?, waited: Long): Pair<FailureReason, String> {
+        // A CarPlay first-TCP retry restarts the join clock, but not the whole attempt.
+        // At that backstop preserve evidence that the Bluetooth exchange already succeeded.
+        if (stage == null && a.plan.engine == Engine.CARPLAY && a.plan.transport == Transport.WIRELESS &&
+            (a.stage == ProgressStage.JOINING_WIFI || a.stage == ProgressStage.STARTING_PROJECTION)) {
+            return StallPlaybook.failure(a.plan.engine, a.plan.transport, a.stage, clock() - a.stageSince)
+        }
         val failure = StallPlaybook.failure(a.plan.engine, a.plan.transport, stage, waited)
         return if (phoneAnswered && failure.first == FailureReason.PHONE_DID_NOT_ANSWER)
             StallPlaybook.failure(a.plan.engine, a.plan.transport, ProgressStage.HANDSHAKE, waited)

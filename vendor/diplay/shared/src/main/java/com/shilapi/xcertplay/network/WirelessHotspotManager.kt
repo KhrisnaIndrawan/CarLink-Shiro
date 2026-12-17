@@ -40,6 +40,12 @@ class WirelessHotspotInfo(
             "hostAddress=$hostAddress, bandLabel='$bandLabel')"
 }
 
+// CarLink: if the first hint was unverified, let the iPhone search for this same network
+// on its one delayed retry. Never override a manual choice or a peer already on the link.
+internal fun WirelessHotspotInfo.retryWithAutoChannel(sdk: Int, preference: Int, peerSeen: Boolean): Boolean =
+    sdk == 28 && backend == WirelessHotspotBackend.WIFI_P2P && preference == WifiP2pChannels.AUTO &&
+        channel > 0 && frequencyMHz == null && !peerSeen
+
 /** Prepares a wireless network and owns only the resources acquired by this manager. */
 interface WirelessHotspotManager : Closeable {
     /**
