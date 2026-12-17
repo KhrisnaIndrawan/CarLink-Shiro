@@ -152,6 +152,7 @@ class AudioStream(
                     continue
                 }
                 val rtp = wire.copyOf(RTP_HEADER_LEN) + payload
+                AirPlayMediaActivity.received() // CarLink
                 val decryptedNumber = decryptedPackets.incrementAndGet()
                 if (decryptedNumber <= FIRST_PACKET_LOG_COUNT) {
                     android.util.Log.i(

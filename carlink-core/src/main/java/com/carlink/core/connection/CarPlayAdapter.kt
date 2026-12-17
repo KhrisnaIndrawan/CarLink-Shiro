@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.carlink.core.settings.WirelessPath
 import android.util.Log
 import com.carlink.core.core.Engine
+import com.carlink.core.diagnostics.EventLog
 import com.carlink.core.diagnostics.InterfaceIpv6
 import com.shilapi.xcertplay.network.WirelessHotspotBackend
 import com.carlink.core.core.Transport
@@ -33,6 +34,7 @@ import com.shilapi.xcertplay.orchestration.CarPlayStatusBus
 import com.shilapi.xcertplay.orchestration.WiredStartupTimeline
 import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Drives DiPlay for [SessionManager] (design/REBUILD_V2.md §4). A CarPlay session lives inside
@@ -73,22 +75,55 @@ class CarPlayAdapter internal constructor(
     private val milestoneListener: (WirelessStartupTimeline.Phase) -> Unit = { phase -> main.post { onMilestone(phase) } }
     private val wiredStartListener: () -> Unit = { main.post { onWiredStartSession() } }
 
-    /** Wireless CarPlay on Wi-Fi Direct only: stuck starts and a departed iPhone ([CarPlayLinkWatch]). */
+    /** Both AP paths may repeat StartSession. Only Wi-Fi Direct has a group client list. */
     private val linkWatch = CarPlayLinkWatch()
     private var watching = false
     private val clientsListener: (Int, Int) -> Unit = { clients, leased ->
-        main.post { if (watching) linkWatch.onClients(clients, leased, SystemClock.uptimeMillis()) }
+        main.post {
+            if (!watching || plan?.path != WirelessPath.WIFI_DIRECT) return@post
+            val missing = linkWatch.awaitingRejoin
+            linkWatch.onClients(clients, leased, SystemClock.uptimeMillis())
+            if (missing != linkWatch.awaitingRejoin) {
+                val grace = CarPlayLinkWatch.PHONE_GONE_MILLIS / 1000
+                EventLog.add("CarLink", if (missing) "Wi-Fi Direct client returned during grace"
+                    else "Wi-Fi Direct client list empty during projection, waiting $grace s")
+            }
+        }
     }
     /** Read and cleared by DiPlay's iAP2 thread (WirelessStartupTimeline.startSessionAgain). */
-    private val startAgainWanted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var startAgainWanted = AtomicBoolean(false)
+
+    private fun armLinkWatch() {
+        linkWatch.reset()
+        startAgainWanted.set(false)
+        val pending = AtomicBoolean(false)
+        startAgainWanted = pending
+        hooks.setStartSessionAgain { pending.getAndSet(false) }
+        main.removeCallbacks(linkPoll)
+        main.postDelayed(linkPoll, CarPlayLinkWatch.POLL_MILLIS)
+    }
+
+    private fun stopStartRequests() {
+        startAgainWanted.set(false)
+        hooks.setStartSessionAgain(null)
+        if (plan?.path == WirelessPath.CAR_HOTSPOT) main.removeCallbacks(linkPoll)
+    }
     private val linkPoll = object : Runnable {
         override fun run() {
             if (!watching) return
-            if (linkWatch.startAgain(SystemClock.uptimeMillis())) {
-                com.carlink.core.diagnostics.EventLog.add("CarLink", "the iPhone joined the car's Wi-Fi but opened no CarPlay connection; asking it to start once more")
+            val now = SystemClock.uptimeMillis()
+            if (linkWatch.startAgain(now, carHotspot = plan?.path == WirelessPath.CAR_HOTSPOT)) {
+                EventLog.add("CarLink", "${plan?.path} still waiting for AirPlay TCP, requesting StartSession once more")
                 startAgainWanted.set(true)
             }
-            linkWatch.verdict(SystemClock.uptimeMillis())?.let(::onLinkVerdict)
+            if (plan?.path == WirelessPath.WIFI_DIRECT) {
+                val missing = linkWatch.awaitingRejoin
+                val verdict = linkWatch.verdict(now, missing && hooks.recentMedia())
+                if (missing && !linkWatch.awaitingRejoin) {
+                    EventLog.add("CarLink", "Wi-Fi Direct client list stale, decrypted media received")
+                }
+                verdict?.let(::onLinkVerdict)
+            }
             if (watching) main.postDelayed(this, CarPlayLinkWatch.POLL_MILLIS)
         }
     }
@@ -123,15 +158,13 @@ class CarPlayAdapter internal constructor(
         }
         hooks.setWirelessEnabled(plan.transport == Transport.WIRELESS)
         if (plan.transport == Transport.WIRELESS) hooks.holdWifi(true)
-        if (plan.transport == Transport.WIRELESS && plan.path == WirelessPath.WIFI_DIRECT) {
-            linkWatch.reset()
+        if (plan.transport == Transport.WIRELESS &&
+            (plan.path == WirelessPath.WIFI_DIRECT || plan.path == WirelessPath.CAR_HOTSPOT)) {
             // The watch's own 9 s ended joins the manager's switch window had promised 25 s (2026-12-02 #s22).
             linkWatch.notJoinedMillis = maxOf(CarPlayLinkWatch.NOT_JOINED_MILLIS, plan.joinGraceMillis)
             watching = true
-            hooks.watchClients(clientsListener)
-            startAgainWanted.set(false)
-            hooks.setStartSessionAgain { startAgainWanted.getAndSet(false) }
-            main.postDelayed(linkPoll, CarPlayLinkWatch.POLL_MILLIS)
+            if (plan.path == WirelessPath.WIFI_DIRECT) hooks.watchClients(clientsListener)
+            armLinkWatch()
         }
         deliver(listOf(tracker.started()))
         hooks.setHostWaitListener { waiting -> deliver(listOf(AdapterEvent.HostDeferred(waiting))) }
@@ -197,7 +230,14 @@ class CarPlayAdapter internal constructor(
     private fun onMilestone(phase: WirelessStartupTimeline.Phase) {
         val tracker = tracker ?: return
         if (listener == null) return
-        if (watching) linkWatch.onMilestone(phase, SystemClock.uptimeMillis())
+        if (watching) {
+            // A manual hotspot has no P2P broadcasts. Discovery on the AP is evidence of a join.
+            val observed = if (plan?.path == WirelessPath.CAR_HOTSPOT && phase == WirelessStartupTimeline.Phase.PEER_MDNS)
+                WirelessStartupTimeline.Phase.PEER_ASSOCIATED else phase
+            linkWatch.onMilestone(observed, SystemClock.uptimeMillis())
+            if (phase == WirelessStartupTimeline.Phase.TCP_ACCEPTED ||
+                phase == WirelessStartupTimeline.Phase.SESSION_ACTIVE) stopStartRequests()
+        }
         deliver(tracker.onMilestone(phase))
     }
 
@@ -211,9 +251,9 @@ class CarPlayAdapter internal constructor(
         val tracker = tracker ?: return
         if (listener == null) return
         Log.i(TAG, "host state $state")
-        when (state) {
-            is HostState.Retrying -> linkWatch.reset() // DiPlay brings the link up again
-            HostState.FirstFrame -> { linkWatch.onConnected(); hooks.setStartSessionAgain(null) }
+        if (watching) when (state) {
+            is HostState.Retrying -> armLinkWatch()
+            HostState.FirstFrame -> { linkWatch.onConnected(); stopStartRequests() }
             else -> Unit
         }
         deliver(tracker.onHostState(state))
@@ -256,7 +296,7 @@ class CarPlayAdapter internal constructor(
             watching = false
             main.removeCallbacks(linkPoll)
             hooks.watchClients(null)
-            hooks.setStartSessionAgain(null)
+            stopStartRequests()
         }
         hooks.holdWifi(false)
         hooks.removeStatusListener(statusListener)
@@ -355,6 +395,7 @@ interface CarPlayEngineHooks {
 
     /** The Wi-Fi Direct group's (clients, clients with a DHCP lease) on every change (any thread); null stops. */
     fun watchClients(listener: ((Int, Int) -> Unit)?) {}
+    fun recentMedia(): Boolean = false
 
     /** The phone's Bluetooth (ACL) link to this device is up. */
     fun phoneLinked(address: String): Boolean = false
@@ -418,6 +459,8 @@ internal class DiPlayEngineHooks(private val app: Context) : CarPlayEngineHooks 
     }
 
     private var clientsReceiver: BroadcastReceiver? = null
+
+    override fun recentMedia() = com.shilapi.xcertplay.airplay.AirPlayMediaActivity.recent()
 
     override fun watchClients(listener: ((Int, Int) -> Unit)?) {
         clientsReceiver?.let { runCatching { app.unregisterReceiver(it) } }

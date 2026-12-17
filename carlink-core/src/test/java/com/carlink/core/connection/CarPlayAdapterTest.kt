@@ -60,6 +60,10 @@ class CarPlayAdapterTest {
         fun host(state: HostState) = hostListeners.toList().forEach { it(state) }
         val listening get() = statusListeners.size + hostListeners.size
         var clients: ((Int, Int) -> Unit)? = null
+        var resend: (() -> Boolean)? = null
+        override fun setStartSessionAgain(hook: (() -> Boolean)?) { resend = hook }
+        var receiving = false
+        override fun recentMedia() = receiving
         override fun watchClients(listener: ((Int, Int) -> Unit)?) { clients = listener }
         var linked = false
         override fun phoneLinked(address: String) = linked
@@ -222,11 +226,13 @@ class CarPlayAdapterTest {
         assertEquals(null, hooks.clients)
     }
 
-    @Test fun anIphoneGoneFromWifiAndBluetoothEndsTheSessionInAboutTwoSeconds() {
+    @Test fun anIphoneGoneFromWifiAndBluetoothEndsTheSessionAfterTheGrace() {
         adapter.start(directPlan) { events += it }; idle()
         hooks.clients!!(1, 1); hooks.host(HostState.FirstFrame); idle()
         hooks.clients!!(0, 0); idle()
-        advance(2_600)
+        advance(10_600)
+        assertEquals(AdapterEvent.Connected, events.last())
+        advance(2_000)
         assertEquals(AdapterEvent.Ended(byUser = false), events.last())
     }
 
@@ -235,8 +241,71 @@ class CarPlayAdapterTest {
         adapter.start(directPlan) { events += it }; idle()
         hooks.clients!!(1, 1); hooks.host(HostState.FirstFrame); idle()
         hooks.clients!!(0, 0); idle()
-        advance(2_600)
+        advance(12_600)
         assertEquals(FailureReason.LINK_TOO_WEAK, (events.last() as AdapterEvent.Stalled).reason)
+    }
+
+    @Test fun decryptedMediaKeepsAnActiveSessionAliveEvenWithoutARejoinBroadcast() {
+        adapter.start(directPlan) { events += it }; idle()
+        hooks.clients!!(1, 1); hooks.host(HostState.FirstFrame); idle()
+        hooks.clients!!(0, 0); idle()
+        advance(10_500)
+        hooks.receiving = true
+        advance(1_000)
+        hooks.receiving = false
+        advance(15_000)
+        assertEquals(AdapterEvent.Connected, events.last())
+    }
+
+    @Test fun hotspotWaitsForDiscoveryAndResendsOnlyOnceWithoutP2pTimeouts() {
+        adapter.start(wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT)) { events += it }; idle()
+        assertEquals(null, hooks.clients)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        advance(12_000)
+        assertTrue(events.last() is AdapterEvent.Progress)
+        assertFalse(hooks.resend!!())
+        hooks.milestones!!(WirelessStartupTimeline.Phase.PEER_MDNS)
+        advance(2_500)
+        assertFalse(hooks.resend!!())
+        advance(1_000)
+        assertTrue(hooks.resend!!())
+        advance(5_000)
+        assertFalse(hooks.resend!!())
+    }
+
+    @Test fun silentHotspotGetsOneBoundedRequestWithoutDiscovery() {
+        adapter.start(wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT)) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        advance(14_500)
+        assertFalse(hooks.resend!!())
+        advance(1_000)
+        assertTrue(hooks.resend!!())
+        hooks.milestones!!(WirelessStartupTimeline.Phase.PEER_MDNS)
+        advance(6_000)
+        assertFalse(hooks.resend!!())
+        hooks.milestones!!(WirelessStartupTimeline.Phase.TCP_ACCEPTED); idle()
+        assertEquals(null, hooks.resend)
+    }
+
+    @Test fun aRetryAfterProjectionRearmsTheStartRequestAndTcpCancelsPendingWork() {
+        adapter.start(directPlan) { events += it }; idle()
+        hooks.host(HostState.FirstFrame); idle()
+        assertEquals(null, hooks.resend)
+        hooks.host(HostState.Retrying(1, 5, 2_000L, null, "AirPlay session ended")); idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        hooks.clients!!(1, 1)
+        advance(3_500)
+        assertTrue(hooks.resend!!())
+        hooks.host(HostState.Retrying(2, 5, 4_000L, null, "retry")); idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        hooks.clients!!(1, 1)
+        advance(3_500)
+        val pending = hooks.resend!!
+        hooks.milestones!!(WirelessStartupTimeline.Phase.TCP_ACCEPTED); idle()
+        assertFalse(pending())
+        assertEquals(null, hooks.resend)
     }
 
     @Test fun otherPathsAreNotWatched() {

@@ -9,6 +9,7 @@ import com.carlink.core.core.Engine
 import com.carlink.core.core.PhoneKind
 import com.carlink.core.core.Transport
 import com.carlink.core.settings.WirelessPath
+import com.shilapi.xcertplay.network.WirelessStartupPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1050,6 +1051,10 @@ class SessionManager(
                     a.startedAt = now
                     a.totalFired = false
                     enterStage(a, ProgressStage.WAITING_FOR_PHONE, now)
+                } else if (a.joiningCarPlayHotspot && event.reason == FailureReason.PHONE_NEVER_REACHED_CAR) {
+                    // DiPlay already scheduled a retry after its TCP timeout. The previous join's
+                    // timer would otherwise tear it down during backoff. Keep the overall deadline.
+                    enterStage(a, a.stage, now)
                 }
                 val detail = event.detail ?: event.reason.retryText(plan.engine)
                 note("${plan.engine} retrying at ${a.stage} (attempt ${event.attempt}, ${event.reason}: $detail)")
@@ -1178,11 +1183,20 @@ class SessionManager(
 
     // --- Stall watchdog ------------------------------------------------------------------------
 
+    private val Attempt.joiningCarPlayHotspot: Boolean
+        get() = stage == ProgressStage.JOINING_WIFI && plan.engine == Engine.CARPLAY &&
+            plan.path == WirelessPath.CAR_HOTSPOT
+
     private fun stageDeadline(a: Attempt): Long {
         var usual = profiles.deadline(a.request, a.plan.path, a.stage)
         // Right after a connection-type switch the phone needs time to leave its old network.
         if (a.stage == ProgressStage.JOINING_WIFI && a.switchedFrom != null) {
             usual = maxOf(usual, SwitchJoinPolicy.decide(a.switchedFrom, 0, a.plan.path, usual).deadlineMillis)
+        }
+        // The car AP can still be assigning IPv4 when the learned 15 s join deadline expires.
+        // Allow the engine's first-TCP watchdog to report the result before restarting it.
+        if (a.joiningCarPlayHotspot) {
+            usual = maxOf(usual, WirelessStartupPolicy.FIRST_TCP_MILLIS + 2_000L)
         }
         return moduleWait(a)?.let { maxOf(usual, it) } ?: usual
     }

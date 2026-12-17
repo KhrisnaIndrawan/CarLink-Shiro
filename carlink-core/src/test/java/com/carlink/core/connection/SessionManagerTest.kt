@@ -1063,6 +1063,42 @@ class SessionManagerTest {
         assertEquals("Retrying: the iPhone did not connect over the car's Wi-Fi", link(m).detail)
     }
 
+    @Test fun carPlayHotspotCanJoinAfterTheDefaultTwentySecondDeadline() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        advance(29_000)
+        assertEquals(1, starts.size)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(10_000)
+        assertEquals(SessionState.Phase.Connected, active(m).phase)
+        assertEquals(1, starts.size)
+    }
+
+    @Test fun hotspotTcpTimeoutDoesNotCauseASecondRestartDuringEngineBackoff() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        advance(30_000)
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.PHONE_NEVER_REACHED_CAR)); idle()
+        advance(3_000)
+        assertEquals(1, starts.size)
+        assertTrue(active(m).phase is SessionState.Phase.Retrying)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        assertEquals(SessionState.Phase.Connected, active(m).phase)
+    }
+
+    @Test fun carPlayHotspotStillHasABoundedWaitWhenThePhoneNeverArrives() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        advance(32_100)
+        assertEquals(2, starts.size)
+    }
+
     @Test fun aPictureThatNeverComesIsRetriedThenTheNextPathThenAFailure() {
         // K1 remaining risk: nothing timed out on "Picture".
         val m = manager()

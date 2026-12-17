@@ -3,9 +3,8 @@ package com.carlink.core.connection
 import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline.Phase
 
 /**
- * Wireless CarPlay on Wi-Fi Direct: spots a start that hangs after the iPhone got the Wi-Fi
- * details, and an iPhone that left a running session, in seconds instead of the 20 s phase
- * deadline or the 20 s AirPlay TCP timeout (pure; unit tested; times in ms, any clock).
+ * Tracks wireless starts on both AP paths. Only Wi-Fi Direct provides group membership
+ * for startup and departure verdicts. Times in ms on a monotonic clock.
  *
  * Tablet + iPhone 15, 2026-10-20 (live-tab.txt), every good start: `0x4300`/StartSession ≤ 0.25 s
  * after the Wi-Fi details, association ≤ 5.1 s after them, AirPlay TCP ≤ 2.8 s after the iPhone's
@@ -36,6 +35,7 @@ class CarPlayLinkWatch {
     private var connected = false
     private var hadClient = false
     private var goneSince: Long? = null
+    val awaitingRejoin: Boolean get() = connected && goneSince != null
     private var reported = false
     private var startedAgain = false
 
@@ -51,13 +51,16 @@ class CarPlayLinkWatch {
             Phase.WIFI_CONFIG -> if (wifiConfigAt == null) wifiConfigAt = now
             Phase.START_SESSION -> if (startAt == null) startAt = now
             Phase.PEER_ASSOCIATED -> if (associatedAt == null) associatedAt = now
-            Phase.TCP_ACCEPTED -> tcp = true
+            Phase.TCP_ACCEPTED, Phase.SESSION_ACTIVE -> tcp = true
             else -> Unit
         }
     }
 
     /** The picture is up: from now on only [Verdict.PHONE_LEFT] applies. */
-    fun onConnected() { connected = true }
+    fun onConnected() {
+        connected = true
+        goneSince = null // A first frame supersedes an empty group reported during startup.
+    }
 
     /**
      * The group's clients ([clients]) and how many have a DHCP lease ([leased]; Android 15+
@@ -79,18 +82,27 @@ class CarPlayLinkWatch {
      * 1.8 s before the iPhone rejoined; it joined, leased and never connected, while every start
      * whose iPhone was already on the network, and every cold start, connected.
      */
-    fun startAgain(now: Long): Boolean {
+    fun startAgain(now: Long, carHotspot: Boolean = false): Boolean {
         val start = startAt ?: return false
-        val joined = associatedAt ?: return false
-        if (startedAgain || tcp || connected || joined < start) return false
-        if (now - (leasedAt ?: joined) < START_AGAIN_MILLIS) return false
+        if (startedAgain || tcp || connected) return false
+        val joined = associatedAt
+        if (joined == null) {
+            // Manual APs can complete DHCP without any visible Bonjour traffic. Repeat only
+            // after both setup messages, halfway through the original TCP wait.
+            if (!carHotspot) return false
+            val configured = wifiConfigAt ?: return false
+            if (now - maxOf(start, configured) < HOTSPOT_RETRY_MILLIS) return false
+        } else if (joined < start || now - (leasedAt ?: joined) < START_AGAIN_MILLIS) return false
         startedAgain = true
         return true
     }
 
     /** What is wrong at [now], at most once per bring-up; null while all is well or undecided. */
-    fun verdict(now: Long): Verdict? {
+    fun verdict(now: Long, recentMedia: Boolean = false): Verdict? {
         if (reported) return null
+        // Ignore buffered frames just after the group emptied. Later decrypted traffic
+        // proves the list was stale even if Android never sends a rejoin broadcast.
+        if (connected && recentMedia && goneSince?.let { now - it >= 2_000L } == true) goneSince = null
         val v = when {
             connected -> goneSince?.takeIf { now - it >= PHONE_GONE_MILLIS }?.let { Verdict.PHONE_LEFT }
             tcp -> null
@@ -116,6 +128,7 @@ class CarPlayLinkWatch {
     }
 
     companion object {
+        const val HOTSPOT_RETRY_MILLIS = com.shilapi.xcertplay.network.WirelessStartupPolicy.FIRST_TCP_MILLIS / 2
         /** TCP came ≤ 2.8 s after the lease on every good start on a known network. */
         const val START_AGAIN_MILLIS = 3_000L
         /** StartSession comes ≤ 0.25 s after the Wi-Fi details on every good start; counted from the join. */
@@ -127,8 +140,8 @@ class CarPlayLinkWatch {
          * a first join on the Galaxy Tab, 2026-10-27 20:03:35, whose retry then worked).
          */
         const val NO_TCP_MILLIS = 8_000L
-        /** A roam or a radio hiccup rejoins within this; an iPhone that turned Wi-Fi off does not. */
-        const val PHONE_GONE_MILLIS = 2_000L
+        /** Shiro recovered from 9–11 s interruptions. Actual socket failures still arrive immediately. */
+        const val PHONE_GONE_MILLIS = 12_000L
         /** How often the adapter asks for a [verdict]. */
         const val POLL_MILLIS = 500L
     }

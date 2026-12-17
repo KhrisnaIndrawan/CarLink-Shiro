@@ -153,6 +153,7 @@ class ScreenStream(
                     throw FrameDecryptException(counter, body.size, error)
                 }
                 stats.decrypted(System.nanoTime() - start, body.size)
+                AirPlayMediaActivity.received() // CarLink
                 frameCounter.incrementAndGet()
                 if (firstFrameLogged.compareAndSet(false, true)) {
                     Log.i(

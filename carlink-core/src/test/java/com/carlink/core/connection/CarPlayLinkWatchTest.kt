@@ -59,14 +59,43 @@ class CarPlayLinkWatchTest {
     @Test fun aRunningSessionsIphoneThatLeavesIsReportedAfterTheGrace() { // #s6 02:47:02
         w.onMilestone(Phase.TCP_ACCEPTED, 3_000); w.onClients(1, 1, 2_500); w.onConnected()
         w.onClients(0, 0, 60_000)
-        assertNull(w.verdict(61_999))
-        assertEquals(Verdict.PHONE_LEFT, w.verdict(62_000))
+        assertNull(w.verdict(71_999))
+        assertEquals(Verdict.PHONE_LEFT, w.verdict(72_000))
+        assertNull(w.verdict(73_000))
     }
 
     @Test fun aShortDropoutIsNotALeave() {
         w.onClients(1, 1, 2_500); w.onConnected()
-        w.onClients(0, 0, 60_000); w.onClients(1, 1, 61_500)
-        assertNull(w.verdict(70_000))
+        w.onClients(0, 0, 60_000)
+        assertNull(w.verdict(70_571))
+        w.onClients(1, 1, 71_000)
+        assertNull(w.verdict(80_000))
+    }
+
+    @Test fun mediaContradictsAnEmptyListButAnEarlyBufferedPacketDoesNot() {
+        w.onClients(1, 0, 100); w.onConnected()
+        w.onClients(0, 0, 1_000)
+        assertNull(w.verdict(11_000, recentMedia = true))
+        assertNull(w.verdict(20_000))
+        w.onClients(1, 0, 21_000); w.onClients(0, 0, 22_000)
+        assertNull(w.verdict(22_500, recentMedia = true))
+        assertEquals(Verdict.PHONE_LEFT, w.verdict(34_000))
+    }
+
+    @Test fun firstPictureSupersedesAnEmptyGroupFromSetup() {
+        w.onClients(1, 0, 10); w.onClients(0, 0, 500)
+        w.onConnected()
+        assertNull(w.verdict(20_000))
+    }
+
+    @Test fun silentRetryRequiresBothMessagesAndIsNeverSentOnDirectOrAfterTcp() {
+        w.onMilestone(Phase.START_SESSION, 0)
+        assertFalse(w.startAgain(16_000, carHotspot = true))
+        w.onMilestone(Phase.WIFI_CONFIG, 17_000)
+        assertFalse(w.startAgain(20_000, carHotspot = true))
+        assertFalse(w.startAgain(33_000))
+        w.onMilestone(Phase.TCP_ACCEPTED, 34_000)
+        assertFalse(w.startAgain(35_000, carHotspot = true))
     }
 
     @Test fun resetStartsOver() {
