@@ -38,6 +38,7 @@ enum class CarBrand(val displayName: String, val profile: VehicleProfile = Vehic
     CITROEN("Citroën"),
     JEEP("Jeep"),
     FORD("Ford"), // GitHub #33: sold in India until 2021, common elsewhere
+    MAZDA("Mazda"),
     BYD("BYD", VehicleProfile.BYD_DILINK),
     MERCEDES_BENZ("Mercedes-Benz", luxury = true),
     BMW("BMW", luxury = true),
