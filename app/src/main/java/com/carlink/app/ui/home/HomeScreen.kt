@@ -317,8 +317,10 @@ private fun ReportQrDialog(report: com.carlink.app.diagnostics.GitHubIssueReport
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                IonButton(stringResource(R.string.carlink_diag_log_share),
-                    { scope.launch { com.carlink.app.ui.diagnostics.shareConnectionLog(context) } }, icon = R.drawable.carlink_ic_ios_share)
+                if (com.carlink.app.update.ReleaseRepo.current != com.carlink.app.update.ReleaseRepo.SHIRO) {
+                    IonButton(stringResource(R.string.carlink_diag_log_share),
+                        { scope.launch { com.carlink.app.ui.diagnostics.shareConnectionLog(context) } }, icon = R.drawable.carlink_ic_ios_share)
+                }
                 GlassButton(stringResource(R.string.carlink_home_cable_ok), onDismiss)
             }
         },

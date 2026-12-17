@@ -20,6 +20,7 @@
     <!-- The in-app updater (update/): asks GitHub for the latest release and installs a verified
          APK with PackageInstaller. Both are also declared by the engines; listed here for CarLink. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- "Report a problem on GitHub" asks whether any browser opens web links (Android 11+ package visibility). -->
@@ -46,6 +47,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.CarLink"
         tools:replace="android:name,android:label,android:icon,android:roundIcon,android:theme,android:allowBackup,android:fullBackupContent,android:dataExtractionRules,android:localeConfig">
+
+        <service
+            android:name=".diagnostics.ReportUploadService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity
             android:name=".ui.HomeActivity"

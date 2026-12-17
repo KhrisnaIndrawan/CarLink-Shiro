@@ -25,6 +25,82 @@ and Shiro signing certificate before installation. Debug builds, field builds an
 builds signed with another key have updates disabled. The original `com.carlink.app`
 package keeps its own release source and certificate.
 
+## Remote diagnostics
+
+On Shiro 1.0.20 or later, open **Diagnostics** from Home while parked. Read submitted
+reports at [CarLink-Shiro Issues](https://github.com/KhrisnaIndrawan/CarLink-Shiro/issues)
+from any phone or computer. Closed reports appear under **Closed**. The repository
+is public. Anyone can read a published issue and see the GitHub account that posted it.
+
+### Review a report
+
+1. Tap **Report on GitHub** in Diagnostics. Review the device and connection details
+   and the log excerpt. A phone name, vehicle brand or other identifying details may
+   still appear. Keep full logs, passwords, tokens and network information private.
+2. Choose **Phone QR** to scan the form with a phone or **Open GitHub** to use the
+   stereo browser. Opening the link shares the prefilled fields with GitHub. A QR
+   link has room for fewer details. Anyone who scans it can see those details.
+3. Sign in to GitHub, edit the form, remove private details and submit it. Opening a
+   form does not publish an issue. No access token is needed for this flow.
+
+### Optional automatic reports
+
+Automatic reports start **off**. On a signed Shiro release, the fork owner can set
+them up once per stereo. Use only a stereo and keyboard you trust.
+
+1. Open **Diagnostics → Automatic reports → Set up reporting**. Scan the code or
+   [create a fine-grained token on GitHub](https://github.com/settings/personal-access-tokens/new?name=CarLink+Shiro+reports&target_name=KhrisnaIndrawan&issues=write).
+2. Choose the owner **KhrisnaIndrawan**, **Only select repositories** and
+   **CarLink-Shiro**. Give **Issues** [read and write access](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+   Leave other permissions at their defaults. Pick an expiry. Anyone with the
+   token can act on issues with your permissions. Never put it in an issue or chat.
+3. Tap **Enter token**, enter it privately on the stereo, then **Enable public reports**.
+   Shiro checks GitHub access without creating a test issue. GitHub confirms write
+   permission on the first post. Shiro encrypts the token with Android Keystore and
+   sends it only to `api.github.com`. Setup fails if secure storage is unavailable.
+4. Check **Automatic reports** for pending events, errors and the last posted issue.
+   If the token expires or access is denied, reporting turns off and clears unsent
+   events. Repeat setup with a new token. **Turn off and clear queue** removes the
+   local credential and unsent events. An upload that already reached GitHub may
+   finish. Existing public issues remain. [Revoke unused tokens on GitHub](https://github.com/settings/personal-access-tokens).
+
+### What gets sent
+
+- **DROPPED** records a working projection that started retrying. **FAILED** records
+  a connection attempt that ended in failure. A drop followed by unsuccessful
+  recovery can count as both. A normal disconnect, a setup prompt and repeated
+  retries before reconnection do not generate drop reports. Shiro also excludes
+  planned CarPlay restarts for instrument-cluster changes.
+- Each issue lists first and last event times in UTC to the minute, counts, Shiro
+  version, Android API level, projection engine, transport, wireless path, failure
+  reason, stage and an optional CarPlay signal. A random receipt identifies one
+  batch for retry checks. The automatic summary excludes logs, free text, phone
+  and vehicle names, addresses,
+  Wi-Fi names, credentials and device identifiers. The codes show what Shiro observed.
+  They cannot establish the physical cause of an interruption.
+- The first batch waits at least one minute. Android waits for connectivity and
+  retries temporary network or rate-limit failures. A car hotspot may have no
+  internet access. A successful upload starts a six-hour cooldown. Later events
+  queue separately. Each batch keeps eight distinct combinations and counts the
+  remaining events together. If delivery was interrupted, Shiro checks the newest
+  30 issues and pull requests (including closed ones) for its receipt before retrying.
+  This reduces duplicates but cannot guarantee exactly-once delivery.
+
+### Reading the codes
+
+CarPlay can report `LINK_TOO_WEAK` when an established session ends. The code
+does not measure Wi-Fi signal strength. Use the additional signal when available.
+
+| Code | What Shiro observed |
+| --- | --- |
+| `EVENT_PEER_EOF` | The peer closed the AirPlay event stream. Its reason is unknown. |
+| `EVENT_IO_FAILED` | Shiro could not read, answer or parse an AirPlay event. |
+| `EVENT_DECRYPT_FAILED` | Shiro could not decrypt a record on the event channel. |
+| `SESSION_ENDED` | The session closed without a more specific event-channel cause. |
+| `TRANSPORT_ERROR` | The CarPlay transport reported an error. |
+| `PHONE_NEVER_REACHED_CAR` | After initial authentication, the iPhone did not open the AirPlay TCP connection. Check the reported network path. |
+| `WIFI_SETUP_FAILED` | Check the selected wireless method, hotspot state and saved network details. |
+
 ## Wireless CarPlay
 
 On Wi-Fi Direct, an empty client list gets a 12-second grace period. Decrypted audio or
@@ -44,7 +120,8 @@ after a drop and note its time. Emulator startup cannot establish radio reliabil
 ## Build a signed release
 
 Use JDK 25, Android SDK 36 and 37.1, CMake 3.22.1 and NDK 29.0.14206865. Set
-`ANDROID_HOME` to the SDK. The Shiro script uses NDK 29 for both engines. Other builds
+`ANDROID_HOME` to the SDK. The Shiro script uses NDK 29 for both engines and APK
+packaging so the packaged native libraries omit local debug paths. Other builds
 keep DiPlay's default NDK unless you pass `-Pcarlink.diplayNdkVersion=29.0.14206865`.
 
 Keep the following inputs outside Git under `~/.local/share/carlink-shiro/` or the

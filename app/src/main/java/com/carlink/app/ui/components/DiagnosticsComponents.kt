@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.carlink.app.R
 import com.carlink.app.ui.theme.CarLinkTokens
 import com.carlink.app.ui.theme.CarMotion
@@ -173,6 +174,7 @@ fun CarSheet(
     showBackArrow: Boolean = false,
     /** False when [content] scrolls itself (e.g. a LazyColumn with weight(1f)). */
     scrollable: Boolean = true,
+    secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) = com.carlink.app.ui.flow.FlowMaterial {
     val density = LocalDensity.current
@@ -181,7 +183,8 @@ fun CarSheet(
     val reduceMotion = LocalReduceMotion.current
     val fullScreen = layout.width == WidthClass.COMPACT
     Dialog(onDismissRequest = onBack,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) {
         // The dialog window has its own Compose root, which would reset CarLink's canvas density.
         CompositionLocalProvider(LocalDensity provides density) {
             (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)

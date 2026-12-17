@@ -1,5 +1,6 @@
 package com.carlink.app.diagnostics
 
+import com.carlink.app.update.ReleaseRepo
 import com.carlink.core.connection.FailureReason
 import com.carlink.core.core.Engine
 import com.carlink.core.core.LinkProblem
@@ -44,8 +45,43 @@ class GitHubIssueReportTest {
     private fun line(ageMillis: Long, source: LogSource, text: String, level: Char? = null) =
         LogLine(now - ageMillis, source, level, text)
 
+    @Test fun shiroLinksOpenTheForkAndNeverSendTheReviewedReportToUpstream() {
+        val report = GitHubIssueReport.build(facts(log = busyLog()), ReleaseRepo.SHIRO)
+        val path = "/KhrisnaIndrawan/CarLink-Shiro/issues/new?template=bug_report.yml&title="
+        assertTrue(report.url.startsWith("https://github.com$path"))
+        assertTrue(report.url.length <= GitHubIssueReport.URL_BUDGET)
+        assertEquals("Android Auto", params(report.url)["projection"])
+        assertFalse(params(report.url).getValue("log").contains("Share log"))
+        listOf(report.quickUrl to GitHubIssueReport.QUICK_URL_BUDGET,
+            report.mediumUrl to GitHubIssueReport.MEDIUM_URL_BUDGET,
+            report.shortUrl to GitHubIssueReport.SHORT_URL_BUDGET).forEach { (url, limit) ->
+            assertTrue("${url.length} > $limit", url.length <= limit)
+            assertTrue(url.startsWith("https://github.com/login?return_to="))
+            val inner = URLDecoder.decode(url.substringAfter("return_to="), "UTF-8")
+            assertTrue(inner.startsWith(path))
+            assertTrue(params(inner).getValue("what_happened").contains("PHONE_DID_NOT_ANSWER"))
+            assertFalse(inner.contains("F-e-n-y-x"))
+        }
+    }
+
+    @Test fun shiroMasksSecretsInTitleLogAndPhonePreview() {
+        val token = "github_pat_" + "x".repeat(50)
+        val classic = "ghp_" + "y".repeat(36)
+        val ssid = "PrivateHotspot"
+        val privateText = "$ssid $token $classic"
+        val report = GitHubIssueReport.build(facts(title = privateText,
+            session = failedSession.copy(detail = privateText, phoneName = ssid),
+            log = listOf(line(1_000, LogSource.CARLINK, "SessionManager: $privateText #s7")),
+            secrets = listOf(ssid)), ReleaseRepo.SHIRO)
+        for (value in listOf(report.title, report.url, report.shortUrl, report.mediumUrl, report.quickUrl, report.qrText)) {
+            for (secret in listOf(token, classic, ssid)) assertFalse(value.contains(secret))
+        }
+        assertTrue(report.title.contains("[hidden]"))
+    }
+
     @Test fun buildsTheNewIssueLinkWithTheFormsFieldIds() {
-        val report = GitHubIssueReport.build(facts(log = listOf(line(1_000, LogSource.CARLINK, "SessionManager: ANDROID_AUTO failed #s7"))))
+        val report = GitHubIssueReport.build(facts(log = listOf(line(1_000, LogSource.CARLINK, "SessionManager: ANDROID_AUTO failed #s7"))),
+            ReleaseRepo.UPSTREAM)
         assertTrue(report.url.startsWith("https://github.com/F-e-n-y-x/CarLink/issues/new?template=bug_report.yml&title="))
         val p = params(report.url)
         assertEquals(listOf("template", "title", "version", "screen", "phone", "projection", "connection", "car_brand", "what_happened", "log"),
@@ -158,7 +194,7 @@ class GitHubIssueReportTest {
 
     @Test fun staysWithinTheBudgetAndSaysHowManyLinesShareLogHas() {
         val log = busyLog()
-        val report = GitHubIssueReport.build(facts(log = log))
+        val report = GitHubIssueReport.build(facts(log = log), ReleaseRepo.UPSTREAM)
         assertTrue("${report.url.length}", report.url.length <= GitHubIssueReport.URL_BUDGET)
         assertTrue("${report.url.length}", report.url.length > GitHubIssueReport.URL_BUDGET - 400)
         val excerpt = params(report.url).getValue("log")
@@ -197,7 +233,7 @@ class GitHubIssueReportTest {
 
     @Test fun shortLinkForTheQrCodeCarriesTheErrorAndALogExcerptWithinAQrCode() {
         val report = GitHubIssueReport.build(facts(log = busyLog(),
-            session = failedSession.copy(detail = "x".repeat(5_000))))
+            session = failedSession.copy(detail = "x".repeat(5_000))), ReleaseRepo.UPSTREAM)
         assertTrue("${report.shortUrl.length}", report.shortUrl.length <= GitHubIssueReport.SHORT_URL_BUDGET)
         val p = params("https://github.com" + java.net.URLDecoder.decode(report.shortUrl.substringAfter("return_to="), "UTF-8"))
         assertNotNull("the scanned report has the error log", p["log"])

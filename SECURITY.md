@@ -5,14 +5,14 @@ security.
 
 ## Supported versions
 
-Only the latest release on [GitHub Releases](https://github.com/F-e-n-y-x/CarLink/releases/latest)
+Only the latest release on [GitHub Releases](https://github.com/KhrisnaIndrawan/CarLink-Shiro/releases/latest)
 gets fixes. The in-app updater offers new releases to installed copies.
 
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security problem. Report it privately through GitHub:
 **Security › Report a vulnerability** on this repository
-([direct link](https://github.com/F-e-n-y-x/CarLink/security/advisories/new)). If that is not
+([direct link](https://github.com/KhrisnaIndrawan/CarLink-Shiro/security/advisories/new)). If that is not
 available, open an issue that asks for a private contact, without any details.
 
 Include the CarLink version, the device and Android version, what an attacker can do and the
@@ -28,19 +28,17 @@ release.
   firmware, including its private key. Anyone with the APK can extract it. It is not a secret,
   and a report that it can be extracted is not a vulnerability. Builds from source contain no
   identity ([docs/BUILDING.md](docs/BUILDING.md#carplay-authentication-files-not-in-git)).
-- **Updates are verified before they are installed.** The updater only runs in the release
-  package `com.carlink.app` signed with CarLink's key, and installs a download only when its
-  SHA-256 matches the release's `.sha256` file, it is `com.carlink.app` with a higher version,
-  and its only signer is the pinned certificate
-  ([docs/RELEASING.md › What the app checks](docs/RELEASING.md#what-the-app-checks)). A way
-  around any of these checks is a vulnerability.
-- **The release signing key** exists only on the maintainer's computer. Its certificate SHA-256
-  is `03:74:68:CA:5B:EB:70:EA:5F:68:54:33:29:B0:33:68:24:7D:FB:39:3D:3F:62:6A:6B:47:2D:10:E5:65:7D:21`.
-  An APK signed with another key is not an official build.
-- **The connection log** hides phone addresses, but it describes your devices and networks. Look
-  through it before you post it publicly.
-- **Report on GitHub posts in public.** The button opens a new issue on this public repository
-  with a log excerpt, the device and the phone's name filled in. Anyone can read a submitted
-  issue. CarLink removes hardware addresses and Wi-Fi or hotspot passwords before the browser
-  opens, and nothing is sent until you tap Submit; edit out anything else you do not want to
-  publish.
+- **Shiro updates are verified.** The updater for `com.carlink.shiro` checks the fork's
+  SHA-256 file, package, higher version code and sole signing certificate. Its certificate
+  SHA-256 is `35:6C:AD:F0:8D:D0:AA:A3:AC:00:5E:F6:EF:B8:4C:D8:40:25:A0:5D:BC:7F:66:F7:13:C3:C8:D9:48:29:7D:AF`.
+  The upstream package `com.carlink.app` has its own repository and signing certificate.
+- **Reviewed reports are public once submitted.** The browser link and QR code can contain
+  phone and device details and a log excerpt. Opening the form shares them with GitHub.
+  Check for private information before opening the link and again before submitting.
+  Keep the full connection log private.
+- **Automatic reports require explicit setup.** Shiro can publish limited connection
+  summaries as the owner of a fine-grained token. Use only Issues read and write access
+  on CarLink-Shiro. The device stores the token encrypted with Android Keystore.
+  Revoke the token on GitHub if the stereo is lost or the token may have leaked.
+  See [remote diagnostics](docs/SHIRO.md#remote-diagnostics) for the fields, controls
+  and limitations.

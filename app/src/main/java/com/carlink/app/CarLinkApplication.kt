@@ -48,6 +48,7 @@ class CarLinkApplication : App() {
             com.carlink.app.ui.applyScreenType(com.carlink.app.ui.UiPreferences(this).uiProfileMode)
             // The floating switcher over CarPlay / Android Auto (and the USB switch prompt).
             com.carlink.app.switcher.SwitcherController.install(this)
+            com.carlink.app.diagnostics.AutomaticReports.get(this)?.observe()
         }
     }
 

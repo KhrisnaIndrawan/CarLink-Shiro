@@ -12,7 +12,7 @@ import java.io.File
 
 /** The app's one [UpdateController], wired to Android (network, PackageManager, PackageInstaller). */
 object Updates {
-    private val repo = if (BuildConfig.APPLICATION_ID == ReleaseRepo.SHIRO.packageName) ReleaseRepo.SHIRO else ReleaseRepo.UPSTREAM
+    private val repo = ReleaseRepo.current
     private const val TAG = "CarLink-Update"
 
     @Volatile private var instance: UpdateController? = null

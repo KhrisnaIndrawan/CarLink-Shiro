@@ -196,8 +196,9 @@
     <string name="carlink_report_full_log">The issue holds a short part of the log. Tap Copy full log, then paste it into the issue, or attach the file from Share log.</string>
     <string name="carlink_report_update_first">CarLink %1$s is out (you have %2$s). Please update first: it may already fix this. If the problem stays, report it from the new version.</string>
     <string name="carlink_report_update_action">Update to %1$s</string>
-    <string name="carlink_report_already_sent">You already sent this report at %1$s. Each report opens a new issue: send it again only if something changed, or add to the issue you opened.</string>
-    <string name="carlink_report_open_again">Send again</string>
+    <string name="carlink_report_already_sent">You opened this report at %1$s. If you submitted it, add any new details to the existing issue.</string>
+    <string name="carlink_report_open_again">Open again</string>
+    <string name="carlink_report_phone">Phone QR</string>
     <string name="carlink_report_open">Open GitHub</string>
     <string name="carlink_report_qr_title">Report from your phone</string>
     <string name="carlink_diag_hotspot_ok">Not on a phone’s hotspot</string>
@@ -221,7 +222,7 @@
     <string name="carlink_report_qr_with_log">Details as text</string>
     <string name="carlink_report_qr_simple">Link to the issue page</string>
     <string name="carlink_home_report_scan">Scan with your phone to report this problem. The details are already filled in.</string>
-    <string name="carlink_report_qr_body">This screen has no web browser. Scan the code with your phone: it opens the report on GitHub with the version, this screen and the error filled in.</string>
+    <string name="carlink_report_qr_body">Scan with your phone to open a shorter report. Review the public issue on GitHub and tap Submit to send it.</string>
     <string name="carlink_report_qr_log">Please add the log: most problems cannot be fixed without it. After you submit the issue, tap Share log, send the file to your phone, and attach it to the issue.</string>
     <string name="carlink_report_qr_a11y">QR code that opens the problem report on GitHub</string>
     <string name="carlink_report_done">Done</string>

@@ -1,5 +1,6 @@
 package com.carlink.app.update
 
+import com.carlink.app.BuildConfig
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -10,6 +11,7 @@ enum class ReleaseRepo(val packageName: String, val ownerRepo: String, certifica
     SHIRO("com.carlink.shiro", "KhrisnaIndrawan/CarLink-Shiro", ReleaseKey.SHIRO_CERT_SHA256);
 
     val signerSha256 = ReleaseKey.normalize(certificate)
+    val issuesUrl = "https://github.com/$ownerRepo/issues"
     val latestUrl = "https://api.github.com/repos/$ownerRepo/releases/latest"
     val listUrl = "https://api.github.com/repos/$ownerRepo/releases?per_page=20"
     val releasesUrl = "https://github.com/$ownerRepo/releases"
@@ -31,6 +33,12 @@ enum class ReleaseRepo(val packageName: String, val ownerRepo: String, certifica
     fun checksumName(version: AppVersion, abi: String? = null) = "${apkName(version, abi)}.sha256"
 
     companion object {
+        /** Diagnostics also runs in local HUD builds. The self-updater still checks the exact package and signer. */
+        val current: ReleaseRepo get() = forPackage(BuildConfig.APPLICATION_ID)
+
+        fun forPackage(id: String): ReleaseRepo =
+            if (id.removeSuffix(".hudtest") == SHIRO.packageName) SHIRO else UPSTREAM
+
         const val ACCEPT = "application/vnd.github+json"
         private val SHIRO_TAG = Regex("""(v[0-9.]+)-shiro\.[1-9][0-9]*""")
     }

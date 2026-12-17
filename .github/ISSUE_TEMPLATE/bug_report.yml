@@ -1,17 +1,18 @@
-name: Bug report
-description: CarLink does not connect, drops, shows something wrong or crashes.
+name: CarLink Shiro bug report
+description: Report a connection problem, dropped session or crash in the Shiro fork.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. First check [Troubleshooting](https://github.com/F-e-n-y-x/CarLink/blob/main/docs/TROUBLESHOOTING.md): Home's message is usually explained there.
-        **Do not post Wi-Fi or hotspot passwords.** Security problems go to [SECURITY.md](https://github.com/F-e-n-y-x/CarLink/blob/main/SECURITY.md), not here.
+        This issue will be **public**. Review the prefilled details and remove personal information before submitting.
+        Keep full logs, network names, passwords, addresses and tokens private.
+        [Troubleshooting](https://github.com/KhrisnaIndrawan/CarLink-Shiro/blob/main/docs/TROUBLESHOOTING.md) · [Security reporting](https://github.com/KhrisnaIndrawan/CarLink-Shiro/blob/main/SECURITY.md)
   - type: input
     id: version
     attributes:
       label: CarLink version
-      description: Settings › About. Say if it is not the official release APK.
+      description: See Settings › About. Mention if you built your own APK.
       placeholder: "1.0.0"
     validations:
       required: true
@@ -73,9 +74,8 @@ body:
     attributes:
       label: Connection log
       # No `render:` on purpose: CarLink's Report on GitHub button prefills this field with its own
-      # ```text fence (app/.../diagnostics/GitHubIssueReport.kt), and `render` would stop people from
-      # dragging the Share log file in here.
-      description: Reproduce the problem, then Settings › General › Diagnostics › **Share log**. Drag the file here (or paste it). **Report on GitHub** in CarLink fills in an excerpt; attach the full file too if you can. Addresses and passwords are hidden; look through it before posting.
+      # ```text fence (app/.../diagnostics/GitHubIssueReport.kt).
+      description: The app can prefill an excerpt. Remove any sensitive details and keep full logs private.
   - type: textarea
     id: screenshots
     attributes:

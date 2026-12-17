@@ -289,6 +289,7 @@ internal fun DiagnosticsContent(ui: DiagnosticsUi, actions: DiagnosticsActions, 
                     verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     Summary(ui.checks, null)
+                    AutomaticReportSettings()
                     if (checksFirst) ChecksCard(ui.checks, actions, initialPassedOpen)
                     SessionCard(ui)
                     PhonesHealthCard(ui.health)
@@ -309,6 +310,7 @@ internal fun DiagnosticsContent(ui: DiagnosticsUi, actions: DiagnosticsActions, 
                     verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     Summary(ui.checks, actions::reportProblem)
+                    AutomaticReportSettings()
                     if (compact || checksFirst) {
                         ChecksCard(ui.checks, actions, initialPassedOpen); SessionCard(ui); PhonesHealthCard(ui.health); DetectionCard(ui.detected)
                     } else {

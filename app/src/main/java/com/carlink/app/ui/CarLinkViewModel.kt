@@ -195,9 +195,13 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         ).joinToString("; ")
     }
 
-    /** Saved Wi-Fi and hotspot passwords, which the issue report removes wherever they appear. */
-    fun savedSecrets(): List<String> = _unified.value.let { listOf(it.carHotspot.password) + com.carlink.core.settings.SameWifiNetworks.all(it).map { w -> w.password } } +
-        listOfNotNull(runCatching { WifiEnvironmentReader.read(app, _unified.value).systemHotspot?.password }.getOrNull())
+    /** Saved network names and passwords used to mask the reviewed issue report. */
+    fun savedSecrets(): List<String> {
+        val settings = _unified.value
+        val system = runCatching { WifiEnvironmentReader.read(app, settings).systemHotspot }.getOrNull()
+        return (listOfNotNull(settings.carHotspot, system) + com.carlink.core.settings.SameWifiNetworks.all(settings))
+            .flatMap { listOf(it.ssid, it.password) }.filter { it.isNotBlank() }.distinct()
+    }
 
     private val _connectedSince = MutableStateFlow<Long?>(null)
     /** When the current attempt started (for the Connecting timer), or null. */

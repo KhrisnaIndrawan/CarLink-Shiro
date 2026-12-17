@@ -95,9 +95,9 @@ CarLink updates itself from this repository's Releases:
 - **Settings › About › Check for updates** checks now ("You're up to date" or the popup);
   **Automatically check for updates** in the same place turns the automatic checks off.
 
-Only the official release updates itself. Debug builds (`com.carlink.app.hudtest`) and builds you
-sign yourself never check or install updates. The only data sent is the request to GitHub's
-public API (with CarLink's version in the user agent).
+Only a release signed with the key pinned for its package updates itself. Debug builds
+and builds signed with other keys never check or install updates. Update checks contact
+GitHub with CarLink's version in the user agent. See the [Shiro guide](SHIRO.md) for the fork.
 
 ## What the app has
 
@@ -115,6 +115,7 @@ public API (with CarLink's version in the user agent).
   switch to another paired phone or open CarLink's Home.
 - **Diagnostics.** Device checks with one-tap fixes, the live session, and a connection log
   that merges CarPlay, Android Auto and CarLink's own decisions (addresses hidden), shareable.
+  Shiro 1.0.20 adds [reviewed public reports and optional automatic summaries](SHIRO.md#remote-diagnostics).
 - **One identity.** Engine notifications, media sessions, the name the phone shows for the car
   and the projection screens' own chrome say CarLink.
 

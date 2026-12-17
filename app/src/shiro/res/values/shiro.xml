@@ -1,5 +1,13 @@
 <resources>
     <string name="app_name">CarLink Shiro Release</string>
+    <string name="carlink_report_title">Report to CarLink Shiro</string>
+    <string name="carlink_report_intro">Review this report for KhrisnaIndrawan/CarLink-Shiro. Opening the link here or on your phone shares these fields with GitHub. Only Submit publishes the issue.</string>
+    <string name="carlink_report_public">Anyone can read public issues. Check for names, network details and other private information before submitting.</string>
+    <string name="carlink_report_sign_in">Sign in to GitHub in the browser you use to submit.</string>
+    <string name="carlink_report_full_log">Scroll to review the included log excerpt. Keep full logs private.</string>
+    <string name="carlink_report_qr_log">The phone form includes fewer details. Remove any personal information before submitting. Keep full logs private.</string>
+    <string name="carlink_home_report_scan">Scan with your phone to review a public CarLink Shiro issue on GitHub.</string>
+    <string name="carlink_diag_log_copied">Full log copied. Keep it private.</string>
     <string name="carlink_about_updates">Shiro updates</string>
     <string name="carlink_about_auto_updates_body">Checks KhrisnaIndrawan/CarLink-Shiro on GitHub every 6 hours when Home opens with no active session. Downloads require your approval.</string>
     <string name="carlink_about_updates_failed">Couldn’t check Shiro releases on GitHub. Check the internet connection and try again.</string>

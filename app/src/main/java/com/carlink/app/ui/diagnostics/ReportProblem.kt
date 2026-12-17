@@ -52,6 +52,7 @@ import com.carlink.app.ui.premium.GlassButton
 import com.carlink.app.ui.premium.IonButton
 import com.carlink.app.ui.settings.isCar
 import com.carlink.app.ui.theme.CarLinkTokens
+import com.carlink.app.update.ReleaseRepo
 import com.carlink.app.update.Updates
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -88,10 +89,16 @@ fun rememberReportProblem(vm: CarLinkViewModel): () -> Unit {
             onUpdate = { stage = ReportStage.Closed; updater.offerNewer() },
             onOpen = {
                 val report = s.report ?: return@IssueConfirmSheet
-                IssueReporter.markSent(context, report)
+                IssueReporter.markOpened(context, report)
                 val route = GitHubIssueReport.route(IssueReporter.browserAvailable(context, report.url))
                 stage = if (route == GitHubIssueReport.Route.BROWSER && IssueReporter.open(context, report.url)) ReportStage.Closed
                 else ReportStage.Qr(report)
+            },
+            onPhone = {
+                s.report?.let { report ->
+                    IssueReporter.markOpened(context, report)
+                    stage = ReportStage.Qr(report)
+                }
             },
             onCopyLog = { scope.launch { copyConnectionLog(context) } },
             onCancel = { stage = ReportStage.Closed })
@@ -176,6 +183,7 @@ internal fun IssueConfirmSheet(
     newerVersion: String? = null,
     installedVersion: String = "",
     onUpdate: () -> Unit = {},
+    onPhone: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val dimens = CarLinkTokens.dimens
@@ -220,7 +228,13 @@ internal fun IssueConfirmSheet(
             } else {
                 IonButton(openLabel, { if (report != null) onOpen() }, icon = R.drawable.carlink_ic_open_in_new)
             }
-            GlassButton(stringResource(R.string.carlink_diag_log_copy), onCopyLog, icon = R.drawable.carlink_ic_content_copy)
+            if (ReleaseRepo.current == ReleaseRepo.SHIRO) {
+                if (onPhone != null && report != null) {
+                    GlassButton(stringResource(R.string.carlink_report_phone), onPhone, icon = R.drawable.carlink_ic_qr_code_2)
+                }
+            } else {
+                GlassButton(stringResource(R.string.carlink_diag_log_copy), onCopyLog, icon = R.drawable.carlink_ic_content_copy)
+            }
         }
     }
 }
@@ -238,6 +252,7 @@ private fun Note(@DrawableRes icon: Int, text: String) {
 @Composable
 private fun ColumnScope.Included(report: GitHubIssueReport.Report) {
     val scheme = MaterialTheme.colorScheme
+    val shiro = ReleaseRepo.current == ReleaseRepo.SHIRO
     val tertiary = CarLinkTokens.colors.onSurfaceTertiary
     Text(stringResource(R.string.carlink_report_included).uppercase(), style = MaterialTheme.typography.labelSmall, color = tertiary)
     Spacer(Modifier.height(8.dp))
@@ -255,7 +270,7 @@ private fun ColumnScope.Included(report: GitHubIssueReport.Report) {
         Spacer(Modifier.height(10.dp))
         Text(stringResource(R.string.carlink_report_field_what_happened), style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
         Spacer(Modifier.height(4.dp))
-        Text(what.lines().filter { it.isNotBlank() }.take(7).joinToString("\n"), style = MaterialTheme.typography.bodyMedium,
+        Text(if (shiro) what else what.lines().filter { it.isNotBlank() }.take(7).joinToString("\n"), style = MaterialTheme.typography.bodyMedium,
             color = scheme.onSurfaceVariant)
     }
     Spacer(Modifier.height(14.dp))
@@ -265,12 +280,13 @@ private fun ColumnScope.Included(report: GitHubIssueReport.Report) {
         Text(pluralStringResource(R.plurals.carlink_report_log_more, report.omittedLines, report.omittedLines),
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
     }
-    if (report.logLines.isNotEmpty()) {
+    val excerpt = if (shiro) report.fields["log"].orEmpty() else report.logLines.take(6).joinToString("\n")
+    if (excerpt.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(scheme.onSurface.copy(alpha = 0.06f))
             .padding(12.dp)) {
-            Text(report.logLines.take(6).joinToString("\n"), style = monoStyle, color = scheme.onSurfaceVariant,
-                maxLines = 12, overflow = TextOverflow.Ellipsis)
+            Text(excerpt, style = monoStyle, color = scheme.onSurfaceVariant,
+                maxLines = if (shiro) Int.MAX_VALUE else 12, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -304,8 +320,10 @@ internal fun IssueQrSheet(report: GitHubIssueReport.Report, onShareLog: () -> Un
                     color = scheme.onSurfaceVariant)
                 Spacer(Modifier.height(if (isCar) 20.dp else 14.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(dimens.targetGap), verticalArrangement = Arrangement.spacedBy(dimens.targetGap)) {
-                    IonButton(stringResource(R.string.carlink_diag_log_share), onShareLog, icon = R.drawable.carlink_ic_ios_share)
-                    GlassButton(stringResource(R.string.carlink_diag_log_copy), onCopyLog, icon = R.drawable.carlink_ic_content_copy)
+                    if (ReleaseRepo.current != ReleaseRepo.SHIRO) {
+                        IonButton(stringResource(R.string.carlink_diag_log_share), onShareLog, icon = R.drawable.carlink_ic_ios_share)
+                        GlassButton(stringResource(R.string.carlink_diag_log_copy), onCopyLog, icon = R.drawable.carlink_ic_content_copy)
+                    }
                     GlassButton(stringResource(R.string.carlink_report_done), onDone, icon = R.drawable.carlink_ic_check)
                 }
             }

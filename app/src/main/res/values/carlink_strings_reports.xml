@@ -1,0 +1,30 @@
+<resources>
+    <string name="carlink_reports_title">Automatic reports</string>
+    <string name="carlink_reports_summary">Share connection failures on CarLink-Shiro</string>
+    <string name="carlink_reports_on">On</string>
+    <string name="carlink_reports_off">Off</string>
+    <string name="carlink_reports_attention">Check setup</string>
+    <string name="carlink_reports_queued">Queued events · %1$d</string>
+    <string name="carlink_reports_public">When a session drops or a connection fails, Shiro can post a public issue to KhrisnaIndrawan/CarLink-Shiro under your GitHub account. Anyone can read it.</string>
+    <string name="carlink_reports_details">Reports include UTC times, app and Android versions, connection type, failure codes and counts. Logs, names and network addresses stay private. Shiro queues events offline and groups them into at most one issue every six hours.</string>
+    <string name="carlink_reports_disable">Turn off and clear queue</string>
+    <string name="carlink_reports_clear">This removes the saved token and queued events. Issues already sent can remain public. Revoke the token separately in GitHub settings.</string>
+    <string name="carlink_reports_view">View Shiro issues</string>
+    <string name="carlink_reports_scan">Scan with your phone to read public reports on GitHub.</string>
+    <string name="carlink_reports_last">Scan to read your latest automatic report, issue #%1$d. Select Issues on GitHub for all reports.</string>
+    <string name="carlink_reports_setup">Set up reporting</string>
+    <string name="carlink_reports_instructions">As the fork owner, scan the code or open GitHub to create a fine-grained token. Choose Only select repositories, select CarLink-Shiro and give Issues read and write access. Leave other permissions at their defaults. Enter the token here once while parked.</string>
+    <string name="carlink_reports_create">Create token on GitHub</string>
+    <string name="carlink_reports_enter">Enter token</string>
+    <string name="carlink_reports_consent">Enable automatic public posts on CarLink-Shiro for future connection failures and drops? Each summary includes times, versions, connection type, codes and counts.</string>
+    <string name="carlink_reports_token">Fine-grained GitHub token</string>
+    <string name="carlink_reports_storage">Shiro encrypts the token on this stereo using Android Keystore. Setup checks account access. GitHub checks write permission on the first post.</string>
+    <string name="carlink_reports_enable">Enable public reports</string>
+    <string name="carlink_reports_checking">Checking GitHub access…</string>
+    <string name="carlink_reports_access_error">Check the token, expiry and Issues read and write access for CarLink-Shiro. Reporting is off.</string>
+    <string name="carlink_reports_storage_error">Secure storage is unavailable. Reporting is off. You can still review and submit reports manually.</string>
+    <string name="carlink_reports_rejected">GitHub rejected the request. Check the repository and permissions before setting up again.</string>
+    <string name="carlink_reports_network">GitHub is unavailable. Check internet access. Queued reports will retry automatically.</string>
+    <string name="carlink_reports_schedule_error">Android could not schedule the upload. The summary is still queued.</string>
+    <string name="carlink_reports_retry">Retry scheduling</string>
+</resources>

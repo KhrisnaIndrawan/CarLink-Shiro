@@ -1,5 +1,6 @@
 package com.carlink.app.diagnostics
 
+import com.carlink.app.update.ReleaseRepo
 import com.carlink.core.connection.DeviceSignals
 import com.carlink.core.connection.FailureReason
 import com.carlink.core.core.Engine
@@ -28,7 +29,6 @@ import java.util.TimeZone
  * while the text inputs always kept what CarLink filled in.
  */
 object GitHubIssueReport {
-    const val NEW_ISSUE = "https://github.com/F-e-n-y-x/CarLink/issues/new"
     const val TEMPLATE = "bug_report.yml"
 
     /**
@@ -196,8 +196,12 @@ object GitHubIssueReport {
     fun sentRecently(key: String, sentKey: String?, sentAtMillis: Long, nowMillis: Long): Boolean =
         key == sentKey && nowMillis - sentAtMillis in 0 until RESEND_WINDOW_MILLIS
 
-    fun build(facts: Facts): Report {
-        val title = title(facts)
+    fun build(facts: Facts, repo: ReleaseRepo = ReleaseRepo.current): Report {
+        fun url(fields: Map<String, String>) = issueUrl(repo, fields)
+        // GitHub's Android app drops form fields. The login redirect keeps them in the phone browser.
+        fun qrUrl(fields: Map<String, String>) =
+            "https://github.com/login?return_to=" + encode(url(fields).removePrefix("https://github.com"))
+        val title = clean(title(facts), facts.secrets)
         val head = linkedMapOf("title" to title, "version" to version(facts), "screen" to screen(facts.device))
         phone(facts.session)?.let { head["phone"] = it }
         projection(facts.session)?.let { head["projection"] = it }
@@ -226,7 +230,7 @@ object GitHubIssueReport {
         // screen; its log field tells the reporter how to attach the log file.
         val quickFields = LinkedHashMap(head)
         quickFields["what_happened"] = qrWhat
-        quickFields["log"] = QUICK_LOG_NOTE
+        quickFields["log"] = if (repo == ReleaseRepo.SHIRO) "Keep full logs private." else QUICK_LOG_NOTE
         var quickUrl = trimWhat(quickFields, QUICK_URL_BUDGET)
         // The digest matters more than the request for the log, which the form's log field also asks for.
         if (quickUrl.length > QUICK_URL_BUDGET) {
@@ -240,7 +244,7 @@ object GitHubIssueReport {
             // The log is encoded twice inside a QR link (return_to), so it gets about half the room.
             val room = (budget - link.length) * 2 / 5
             if (room > 200) {
-                fields["log"] = logExcerpt(facts, room).text
+                fields["log"] = logExcerpt(facts, room, repo).text
                 link = qrUrl(fields)
                 while (link.length > budget && fields["log"]!!.length > 40) {
                     fields["log"] = fields["log"]!!.let { it.take(it.length * 3 / 4) }
@@ -258,7 +262,7 @@ object GitHubIssueReport {
         while (encode(what).length > URL_BUDGET / 2) what = what.take(what.length * 3 / 4) + "…"
         fields["what_happened"] = what
         val room = URL_BUDGET - url(fields).length - "&log=".length
-        val excerpt = logExcerpt(facts, room)
+        val excerpt = logExcerpt(facts, room, repo)
         fields["log"] = excerpt.text
         val textHead = buildString {
             append(title).append('\n')
@@ -266,7 +270,7 @@ object GitHubIssueReport {
             append(digest).append('\n')
             append('\n').append(clean(whatHappened(facts, short = true), facts.secrets).take(600)).append('\n')
         }
-        val textLog = logExcerpt(facts, (QR_TEXT_BUDGET - textHead.length).coerceAtLeast(0)).text
+        val textLog = logExcerpt(facts, (QR_TEXT_BUDGET - textHead.length).coerceAtLeast(0), repo).text
         val qrText = (textHead + "\n" + textLog).take(QR_TEXT_BUDGET)
         return Report(title, fields, url(fields), shortUrl, quickUrl, qrText, excerpt.lines, excerpt.omitted, mediumUrl)
     }
@@ -502,7 +506,10 @@ object GitHubIssueReport {
      * newest lines and is printed oldest first, with repeated lines collapsed ([collapse]). Ends
      * with how many lines only the full log has, and how to add it.
      */
-    fun logExcerpt(facts: Facts, room: Int): Excerpt {
+    fun logExcerpt(facts: Facts, room: Int, repo: ReleaseRepo = ReleaseRepo.UPSTREAM): Excerpt {
+        fun footer(omitted: Int) = if (repo == ReleaseRepo.SHIRO)
+            (if (omitted > 0) "… $omitted more lines in the full log.\n" else "") + "Keep full logs private.\n"
+        else upstreamFooter(omitted)
         val log = facts.log.distinct()
         val zone = facts.timeZone
         val sections = listOf(
@@ -554,7 +561,7 @@ object GitHubIssueReport {
         return Excerpt(text, rendered, omitted)
     }
 
-    private fun footer(omitted: Int): String =
+    private fun upstreamFooter(omitted: Int): String =
         (if (omitted > 0) "… $omitted more lines in the full log.\n" else "") +
             "Full log: in CarLink open Settings › General › Diagnostics, tap Share log and send the file to this phone, " +
             "then attach the file here (or tap Copy full log and paste it).\n"
@@ -626,24 +633,18 @@ object GitHubIssueReport {
      * before anything leaves the stereo.
      */
     fun clean(text: String, secrets: List<String>): String {
-        var out = LogMasking.mask(text).replace(POSSESSIVE, "").replace(SERIAL) { "${it.groupValues[1]}${it.groupValues[2]}[hidden]" }
+        var out = LogMasking.mask(text).replace(GITHUB_TOKEN, "[hidden]").replace(POSSESSIVE, "")
+            .replace(SERIAL) { "${it.groupValues[1]}${it.groupValues[2]}[hidden]" }
         secrets.filter { it.length >= 4 }.sortedByDescending { it.length }.forEach { out = out.replace(it, "[hidden]") }
         return out.replace("\r", "")
     }
 
     // ---- URL -----------------------------------------------------------------------------
 
-    /**
-     * The link a QR code carries: GitHub's sign-in page with the issue form as `return_to`. A phone
-     * scanning the plain issue link opened the GitHub app, which keeps only the title and drops the
-     * form's fields (2026-11-04); the app does not claim /login, so the browser opens it, and GitHub
-     * goes on to the filled-in form (after signing in when needed).
-     */
-    fun qrUrl(fields: Map<String, String>): String =
-        "https://github.com/login?return_to=" + encode(url(fields).removePrefix("https://github.com"))
+    private val GITHUB_TOKEN = Regex("""(?i)(?:github_pat_|gh[pousr]_)[a-z0-9_]+""")
 
-    fun url(fields: Map<String, String>): String = buildString {
-        append(NEW_ISSUE).append("?template=").append(encode(TEMPLATE))
+    private fun issueUrl(repo: ReleaseRepo, fields: Map<String, String>): String = buildString {
+        append(repo.issuesUrl).append("/new?template=").append(encode(TEMPLATE))
         fields.forEach { (key, value) -> append('&').append(key).append('=').append(encode(value)) }
     }
 

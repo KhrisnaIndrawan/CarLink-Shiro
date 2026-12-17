@@ -113,11 +113,11 @@ object IssueReporter {
         Engine.entries.mapNotNull { engine -> last[engine]?.let(::session) ?: health.firstOrNull { it.engine == engine }?.let(::session) }
             .sortedWith(compareByDescending<GitHubIssueReport.Session> { it.failed }.thenByDescending { it.atMillis ?: 0L })
 
-    // ---- The last report sent, so the same failure is not sent twice ------------------------
+    // Opening a form or displaying its QR code does not confirm that GitHub created an issue.
 
     private const val SENT = "carlink_issue_report_sent"
 
-    /** When this same report ([GitHubIssueReport.sameReportKey]) was sent within [GitHubIssueReport.RESEND_WINDOW_MILLIS], else null. */
+    /** When this same report was opened within [GitHubIssueReport.RESEND_WINDOW_MILLIS], else null. */
     fun sentAt(context: Context, report: GitHubIssueReport.Report, nowMillis: Long = System.currentTimeMillis()): Long? {
         val prefs = context.getSharedPreferences(SENT, Context.MODE_PRIVATE)
         val at = prefs.getLong("at", 0L)
@@ -125,7 +125,7 @@ object IssueReporter {
     }
 
     /** The driver opened [report] on GitHub (browser or QR code). */
-    fun markSent(context: Context, report: GitHubIssueReport.Report) {
+    fun markOpened(context: Context, report: GitHubIssueReport.Report) {
         context.getSharedPreferences(SENT, Context.MODE_PRIVATE).edit()
             .putString("key", GitHubIssueReport.sameReportKey(report)).putLong("at", System.currentTimeMillis()).apply()
     }
