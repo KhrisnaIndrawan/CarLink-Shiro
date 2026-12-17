@@ -25,6 +25,20 @@ and Shiro signing certificate before installation. Debug builds, field builds an
 builds signed with another key have updates disabled. The original `com.carlink.app`
 package keeps its own release source and certificate.
 
+## Sound in the floating panel
+
+From Shiro 1.0.22, tap the floating CarLink button during projection. Use the
+[volume slider](screenshots/switcher/switcher_panel-muted_car-landscape_dark.webp)
+or tap the speaker to mute or unmute media. When Android enters call mode, the slider
+adjusts call volume. On stereos with a fixed or inaccessible mixer, use the hardware
+controls. A separate Bluetooth music player may have its own volume.
+
+Open [Sound](screenshots/switcher/switcher_sound_car-landscape_dark.webp) to choose
+**Through CarLink** or **Car’s Bluetooth**. This saves the same setting as
+**Settings → Sound & voice** and takes effect on the next connection. The current
+session continues uninterrupted. Android Auto on a detected BYD DiLink unit with
+the BYD profile keeps its required Bluetooth music route.
+
 ## Remote diagnostics
 
 On Shiro 1.0.20 or later, open **Diagnostics** from Home while parked. Read submitted

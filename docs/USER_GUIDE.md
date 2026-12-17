@@ -111,8 +111,9 @@ GitHub with CarLink's version in the user agent. See the [Shiro guide](SHIRO.md)
   **Display › Resolution, frame rate and video** holds the picture settings (resolution, 60 fps,
   HEVC, interface width). **Lab** (seven taps on the version in About) adds experimental and
   debug options at the end of each Advanced view.
-- **A floating switcher** over CarPlay and Android Auto: a small bubble that opens a panel to
-  switch to another paired phone or open CarLink's Home.
+- **A floating switcher** over CarPlay and Android Auto. Tap the bubble to switch phones,
+  open Home or adjust the stereo's volume. Shiro 1.0.22 adds
+  [volume and music output controls](SHIRO.md#sound-in-the-floating-panel).
 - **Diagnostics.** Device checks with one-tap fixes, the live session, and a connection log
   that merges CarPlay, Android Auto and CarLink's own decisions (addresses hidden), shareable.
   Shiro 1.0.20 adds [reviewed public reports and optional automatic summaries](SHIRO.md#remote-diagnostics).

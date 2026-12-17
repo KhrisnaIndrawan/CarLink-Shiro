@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.carlink.app.switcher.ButtonGeometry
+import com.carlink.app.switcher.PanelVolume
 import com.carlink.app.switcher.SafeInsets
 import com.carlink.app.switcher.Spot
 import com.carlink.app.ui.switcher.SwitchPromptCard
@@ -59,6 +60,7 @@ internal fun switcherEntries(): List<GalleryEntry> = with(HomeFakes) {
     fun ui(page: SwitcherPage = SwitcherPage.MAIN, since: Long) = SwitcherUi(
         link = connected, connectedSince = since, otherPhones = listOf(pixel.copy(name = "Pixel 9")),
         usbKinds = setOf(PhoneKind.ANDROID), page = page, interfaceSize = InterfaceSize.MEDIUM, sizePercent = 133,
+        volume = PanelVolume(call = false, index = 9, min = 0, max = 15, muted = false),
     )
     fun entry(name: String, phone: Boolean = false, content: @Composable () -> Unit) =
         GalleryEntry("switcher", name, configs = if (phone) switcherConfigs + "phone-portrait" else switcherConfigs, content = content)
@@ -72,6 +74,15 @@ internal fun switcherEntries(): List<GalleryEntry> = with(HomeFakes) {
         entry("panel", phone = true) {
             val since = remember { minutesAgo(42) }
             Scene(Engine.CARPLAY, SwitcherStatus.OK, panel = ui(since = since))
+        },
+        entry("sound", phone = true) {
+            val since = remember { minutesAgo(42) }
+            Scene(Engine.CARPLAY, SwitcherStatus.OK, panel = ui(SwitcherPage.SOUND, since).copy(soundThroughCarBluetooth = true))
+        },
+        entry("panel-muted", phone = true) {
+            val since = remember { minutesAgo(42) }
+            Scene(Engine.CARPLAY, SwitcherStatus.OK, panel = ui(since = since).copy(
+                volume = PanelVolume(call = false, index = 7, min = 0, max = 15, muted = true), outsideTemp = "27°C"))
         },
         entry("panel-left") {
             val since = remember { minutesAgo(42) }
