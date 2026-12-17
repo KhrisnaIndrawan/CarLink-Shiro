@@ -25,6 +25,49 @@ and Shiro signing certificate before installation. Debug builds, field builds an
 builds signed with another key have updates disabled. The original `com.carlink.app`
 package keeps its own release source and certificate.
 
+## Keep ZLink from taking a phone connection
+
+Starting with Shiro 1.0.25, open **Settings → Connection → Other projection apps**
+while parked. **Not detected** means Android did not find either supported package
+for this profile. **Enabled** means the app can run. It does not establish that
+ZLink took the phone. A missing or disabled ZLink app needs no action.
+
+1. Disconnect any active CarLink session. If ZLink actually opens or takes the
+   Bluetooth or USB connection first, tap **ZLink** or **ZLink 5** and review the
+   warning. Some stereos depend on ZLink for the external Bluetooth module.
+2. Tap **Disable ZLink** to stop that package for Android user 0. The setting
+   survives restarts and removing CarLink. ZLink stays installed with its data.
+   Approving Android's debugging prompt gives CarLink shell access to the head unit.
+   Use **Cancel** or **App info** if you prefer to manage the app yourself.
+3. Check that the row says **Disabled**. Try a fresh connection with the same
+   phone and network. If the stereo loses Bluetooth, return to the same row,
+   tap **Enable ZLink**, then open ZLink if needed. Keep access to this control
+   until you have tested the stereo after a restart.
+
+CarLink uses its existing local ADB client on the head unit's loopback interface
+(`127.0.0.1:5555`). It does not start ADB, request root, or enable network debugging.
+If local ADB is unavailable, Android's **App info** may offer **Disable** or
+**Enable**. **Force stop** is temporary. The sheet also shows the command for
+an already authorized computer. For example, these are the Android user 0
+commands for a default-enabled Shiro installation.
+
+| Action | Command |
+| --- | --- |
+| Disable | `adb shell pm disable-user --user 0 com.zjinnova.zlink` |
+| Restore default | `adb shell pm default-state --user 0 com.zjinnova.zlink` |
+
+For an explicitly enabled app, restore with `pm enable` instead of
+`pm default-state`. CarLink remembers that
+distinction for its own changes. For a user-disabled package without a saved
+default, **Enable** explicitly enables it. The other supported package is
+`com.zjinnova.zlink5`. Other profiles and system-managed states use App info.
+
+The design follows [Open Headunit's OEM app controls](https://github.com/andreknieriem/open-headunit/blob/aae6b0ab5337d14a60e5b304665bc0648021f7774/app/src/main/java/com/andrerinas/openheadunit/utils/OemAppManager.kt#L206-L259).
+Shiro changes one exact package on confirmation and checks the result with
+Android. It leaves startup scripts and system processes alone. It repeats
+the stereo Bluetooth check because disabling ZLink can remove the service on
+port 3152. The control never changes a pairing, hotspot, or firmware setting.
+
 ## Sound in the floating panel
 
 From Shiro 1.0.22, tap the floating CarLink button during projection. Use the

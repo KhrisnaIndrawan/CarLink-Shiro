@@ -85,6 +85,7 @@ import com.carlink.core.settings.Overrides
 import com.carlink.core.settings.Picture
 import com.carlink.core.settings.SettingsCategory
 import com.carlink.core.settings.UnifiedSettings
+import com.carlink.core.settings.ZLinkControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -117,13 +118,17 @@ fun SettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, navigate: (Route) -
     // a vendor projection app that takes the phone first is named with the way to turn it off.
     var rootAvailable by remember { mutableStateOf(false) }
     var otherApps by remember { mutableStateOf<com.carlink.app.diagnostics.CheckResult?>(null) }
+    var zLinkApps by remember { mutableStateOf<List<ZLinkControl.App>?>(null) }
+    var selectedZLink by remember { mutableStateOf<ZLinkControl.App?>(null) }
     // Re-read on every resume too: the driver turns the other app off in Android's app info.
     var resumes by remember { mutableIntStateOf(0) }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { resumes++; onPauseOrDispose { } }
     LaunchedEffect(resumes) {
-        withContext(Dispatchers.IO) {
-            rootAvailable = suBinaryPresent()
-            otherApps = runCatching { Checks.competingApps(context.applicationContext) }.getOrNull()
+        rootAvailable = withContext(Dispatchers.IO) { suBinaryPresent() }
+        val found = withContext(Dispatchers.IO) { vm.zLinkApps() }
+        zLinkApps = found
+        otherApps = withContext(Dispatchers.IO) {
+            Checks.competingApps(context.applicationContext, excluded = found.map { it.target.packageName }.toSet())
         }
     }
     LaunchedEffect(wantsEngineValues) {
@@ -196,6 +201,7 @@ fun SettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, navigate: (Route) -
             override fun saveCarHotspot(details: com.carlink.core.settings.WifiDetails) = vm.saveCarHotspot(details)
             override fun forgetAndRepair(phone: com.carlink.core.detect.PairedPhone) = vm.forgetAndRepair(phone)
             override fun backupSettings() { askPasswords = true }
+            override fun manageZLink(app: ZLinkControl.App) { selectedZLink = app }
             override fun openOtherProjectionApp() {
                 (otherApps?.fix as? CheckFix.OpenAppDetails)?.let { vm.openAppDetails(it.packageName) }
             }
@@ -236,9 +242,16 @@ fun SettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, navigate: (Route) -
             ?.let { com.carlink.app.ui.components.engineName(it) },
         phones = home.phones,
         rootAvailable = rootAvailable,
+        zLinkApps = zLinkApps,
         otherProjectionApps = otherApps?.apps.orEmpty(),
     )
     SettingsContent(ui, actions, onBack, startCategory)
+    selectedZLink?.let { selected ->
+        ZLinkSheet(selected, link.isActive, change = vm::changeZLink,
+            openAppInfo = { vm.openAppDetails(selected.target.packageName) },
+            refresh = { resumes++ },
+            dismiss = { selectedZLink = null })
+    }
     if (askPasswords) BackupPasswordsDialog(onChoose = { include ->
         askPasswords = false
         withPasswords = include

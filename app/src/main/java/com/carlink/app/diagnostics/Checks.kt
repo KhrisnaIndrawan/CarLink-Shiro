@@ -202,10 +202,10 @@ object Checks {
      * Vendor projection apps grab the phone before CarLink: ZLink takes the iPhone's CarPlay
      * Bluetooth link (DiPlay #630), Autokit or Car Link claim the USB phone. Enabled ones only.
      */
-    fun competingApps(app: Context): CheckResult {
+    fun competingApps(app: Context, excluded: Set<String> = emptySet()): CheckResult {
         val pm = app.packageManager
         val found = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
-            .filter { it.enabled && it.packageName != app.packageName && isCompeting(it.packageName) }
+            .filter { it.enabled && it.packageName != app.packageName && it.packageName !in excluded && isCompeting(it.packageName) }
         if (found.isEmpty()) return CheckResult(CheckId.COMPETING_APPS, CheckStatus.PASS)
         return CheckResult(CheckId.COMPETING_APPS, CheckStatus.WARN, CheckFix.OpenAppDetails(found.first().packageName),
             apps = found.map { runCatching { pm.getApplicationLabel(it).toString() }.getOrDefault(it.packageName) })

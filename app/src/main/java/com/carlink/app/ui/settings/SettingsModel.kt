@@ -25,6 +25,7 @@ import com.carlink.core.settings.Tier
 import com.carlink.core.settings.UnifiedSettings
 import com.carlink.core.settings.CarBrand
 import com.carlink.core.settings.VehicleProfile
+import com.carlink.core.settings.ZLinkControl
 import java.util.Locale
 import kotlin.math.abs
 
@@ -64,7 +65,9 @@ data class SettingsUi(
     val phones: List<com.carlink.core.detect.PairedPhone> = emptyList(),
     /** An `su` binary exists on disk (checked by file, never by running it): Root mode is offered. */
     val rootAvailable: Boolean = false,
-    /** Enabled vendor projection apps that take the phone first (ZLink, FYT's Car Link), by name. */
+    /** Include disabled ZLink installs so they still have a way back. Null until the first scan. */
+    val zLinkApps: List<ZLinkControl.App>? = null,
+    /** Enabled vendor projection apps without a dedicated control, by name. */
     val otherProjectionApps: List<String> = emptyList(),
 )
 
@@ -118,6 +121,7 @@ interface SettingsActions {
     fun restoreSettings() {}
     /** Android's app info of the first of [SettingsUi.otherProjectionApps], to disable or stop it. */
     fun openOtherProjectionApp() {}
+    fun manageZLink(app: ZLinkControl.App) {}
     /** An Advanced view is open (true) or closed: the engines' values are read only while one is. */
     fun engineRowsVisible(visible: Boolean) {}
 }

@@ -27,6 +27,7 @@ import com.carlink.core.settings.WifiEnvironmentReader
 import com.carlink.core.settings.UnifiedSettings
 import com.carlink.core.settings.UnifiedSettingsStore
 import com.carlink.core.settings.WirelessPath
+import com.carlink.core.settings.ZLinkControl
 import com.carlink.core.settings.isValid
 import com.carlink.core.settings.matchedTo
 import com.carlink.app.ui.theme.ThemeMode
@@ -782,6 +783,10 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     // settings screens are never opened.
 
     fun openBluetoothSettings() = start(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+
+    private val zLink by lazy { ZLinkControl(app) }
+    fun zLinkApps() = zLink.installed(idle = !session.state.value.isActive)
+    suspend fun changeZLink(selected: ZLinkControl.App) = zLink.change(selected) { !session.state.value.isActive }
 
     fun openAppSettings() = start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         android.net.Uri.fromParts("package", app.packageName, null)))

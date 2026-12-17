@@ -103,11 +103,14 @@ private fun LazyListScope.connectionPage(ui: SettingsUi, actions: SettingsAction
                 description = stringResource(R.string.carlink_settings_start_boot_detail))
         }
     }
-    // A vendor projection app that takes the phone first (ZLink, FYT's Car Link): the way to turn it off.
-    if (ui.otherProjectionApps.isNotEmpty()) item("other-apps") {
+    if (ui.zLinkApps != null || ui.otherProjectionApps.isNotEmpty()) item("other-apps") {
         SettingsGroup(stringResource(R.string.carlink_settings_group_other_apps)) {
-            LinkRow(stringResource(R.string.carlink_settings_other_apps_title, ui.otherProjectionApps.joinToString(", ")),
-                actions::openOtherProjectionApp, stringResource(R.string.carlink_settings_other_apps_detail), external = true)
+            ui.zLinkApps?.let { ZLinkRows(it, actions::manageZLink) }
+            if (ui.otherProjectionApps.isNotEmpty()) {
+                if (ui.zLinkApps != null) GroupDivider()
+                LinkRow(stringResource(R.string.carlink_settings_other_apps_title, ui.otherProjectionApps.joinToString(", ")),
+                    actions::openOtherProjectionApp, stringResource(R.string.carlink_settings_other_apps_detail), external = true)
+            }
         }
     }
     item("wireless") {

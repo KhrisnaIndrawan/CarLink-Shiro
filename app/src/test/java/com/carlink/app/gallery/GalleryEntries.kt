@@ -31,6 +31,7 @@ import com.carlink.app.ui.home.NetworkSheet
 import com.carlink.app.ui.home.PhonesSheet
 import com.carlink.core.settings.AdvancedSettings
 import com.carlink.core.settings.SettingsCategory
+import com.carlink.core.settings.ZLinkControl
 import com.carlink.app.ui.settings.EssentialSheet
 import com.carlink.app.ui.settings.SettingsContent
 import com.carlink.app.ui.settings.SettingsPreviewActions
@@ -328,7 +329,8 @@ private fun settingsEntries(): List<GalleryEntry> = listOf(
     },
     // A ZLink-type app found: the way to turn it off sits on Connection.
     GalleryEntry("settings", "connection-other-app") {
-        SettingsContent(settingsPreviewUi().copy(otherProjectionApps = listOf("ZLink")), SettingsPreviewActions, onBack = {},
+        val zLink = ZLinkControl.App(ZLinkControl.Target.ZLINK, ZLinkControl.State.DEFAULT_ON, 1L, 1L, owner = true)
+        SettingsContent(settingsPreviewUi().copy(zLinkApps = listOf(zLink)), SettingsPreviewActions, onBack = {},
             startCategory = SettingsCategory.CONNECTION)
     },
     GalleryEntry("settings", "connection-advanced") {

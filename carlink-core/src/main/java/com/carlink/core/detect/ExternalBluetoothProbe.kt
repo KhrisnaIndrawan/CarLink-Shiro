@@ -184,7 +184,7 @@ object ExternalBluetoothProbe {
     val PROPERTIES = listOf(FYT_TYPE_PROPERTY, ZLINK_TYPE_PROPERTY, ZJ_TYPE_PROPERTY)
 
     /** Apps named outright: FYT's stock projection app (BLINK must disable it), ZLink's and Car Link 2.0 (#109). */
-    val KNOWN_PACKAGES = listOf("com.syu.carlink", "com.zjinnova.zlink", "com.heytap.opluscarlink")
+    val KNOWN_PACKAGES = listOf("com.syu.carlink", "com.zjinnova.zlink", "com.zjinnova.zlink5", "com.heytap.opluscarlink")
 
     /** Package-name fragments of vendor projection and module apps (ZLink/zjinnova, FYT, others). */
     val PACKAGE_PATTERNS = listOf(
@@ -325,6 +325,7 @@ object ExternalBluetoothProbe {
         get() = latest.value
         set(value) { latest.value = value }
     private var task: FutureTask<StereoBluetoothReport>? = null
+    private var generation = 0
     @Volatile private var firstAt = 0L
     private var lastAt = 0L
 
@@ -340,9 +341,15 @@ object ExternalBluetoothProbe {
      */
     fun start(context: Context): FutureTask<StereoBluetoothReport> = synchronized(this) {
         val now = SystemClock.uptimeMillis()
+        val started = generation
         task?.takeUnless { it.isDone && !settled() && now - lastAt >= RECHECK_MILLIS } ?: FutureTask {
             val report = probe(deviceSources(context.applicationContext), complete = true, clock = SystemClock::elapsedRealtime)
-            synchronized(this) { cached = report; lastAt = SystemClock.uptimeMillis() }
+            synchronized(this) {
+                if (generation == started) {
+                    cached = report
+                    lastAt = SystemClock.uptimeMillis()
+                }
+            }
             EventLog.add("CarLink", report.format())
             report
         }.also { t ->
@@ -374,8 +381,20 @@ object ExternalBluetoothProbe {
     fun live(context: Context): StereoBluetoothReport =
         quick(context).copy(packages = namedApps(context.applicationContext))
 
-    /** Test hook: forget the cached report. */
-    internal fun reset() = synchronized(this) { cached = null; task = null; firstAt = 0L; lastAt = 0L }
+    /** ZLink can own the module service on port 3152. Drop even a settled route after a package
+     * change, and don't let an older in-flight measurement replace the new one. */
+    fun refresh(context: Context) = synchronized(this) {
+        reset()
+        start(context)
+    }
+
+    internal fun reset() = synchronized(this) {
+        generation++
+        cached = null
+        task = null
+        firstAt = 0L
+        lastAt = 0L
+    }
 
     private fun deviceSources(app: Context) = Sources(
         files = FileCheck { path -> File(path).exists() },
