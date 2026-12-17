@@ -82,13 +82,15 @@ class CarPlayLinkWatch {
      * 1.8 s before the iPhone rejoined; it joined, leased and never connected, while every start
      * whose iPhone was already on the network, and every cold start, connected.
      */
-    fun startAgain(now: Long, silentRetryMillis: Long? = null): Boolean {
+    fun startAgain(now: Long, silentRetryMillis: Long? = null, carHotspot: Boolean = false): Boolean {
         val start = startAt ?: return false
         if (startedAgain || tcp || connected) return false
         val joined = associatedAt
-        if (joined == null) {
+        if (joined == null || (carHotspot && joined < start)) {
             // A manual AP or Pie's P2P service may never report a client. Repeat only
             // after both setup messages and without restarting the original TCP wait.
+            // The car AP also survives across sessions. An early Bonjour sighting
+            // does not mean the phone already received this session's endpoint.
             val delay = silentRetryMillis ?: return false
             val configured = wifiConfigAt ?: return false
             if (now - maxOf(start, configured) < delay) return false

@@ -325,6 +325,20 @@ class CarPlayAdapterTest {
         assertFalse(hooks.resend!!())
     }
 
+    @Test @Config(sdk = [28]) fun discoveryBeforeStartDoesNotDisableTheHotspotFallback() {
+        adapter.start(wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT)) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.PEER_MDNS)
+        advance(500)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        advance(14_500)
+        assertFalse(hooks.resend!!())
+        advance(1_000)
+        assertTrue(hooks.resend!!())
+        advance(10_000)
+        assertFalse(hooks.resend!!())
+    }
+
     @Test fun silentHotspotGetsOneBoundedRequestWithoutDiscovery() {
         adapter.start(wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT)) { events += it }; idle()
         hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
@@ -338,6 +352,18 @@ class CarPlayAdapterTest {
         assertFalse(hooks.resend!!())
         hooks.milestones!!(WirelessStartupTimeline.Phase.TCP_ACCEPTED); idle()
         assertEquals(null, hooks.resend)
+    }
+
+    @Test @Config(sdk = [28]) fun stopDropsTheQueuedHotspotRequestBeforeTeardownCompletes() {
+        adapter.start(wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT)) { events += it }; idle()
+        hooks.milestones!!(WirelessStartupTimeline.Phase.WIFI_CONFIG)
+        hooks.milestones!!(WirelessStartupTimeline.Phase.START_SESSION)
+        advance(15_500)
+        val pending = hooks.resend!!
+        adapter.stop {}
+        assertFalse(pending())
+        assertEquals(null, hooks.resend)
+        hooks.finishTeardown(); idle()
     }
 
     @Test fun aRetryAfterProjectionRearmsTheStartRequestAndTcpCancelsPendingWork() {

@@ -73,17 +73,22 @@ class WirelessStartupTimeline(
 
     /** Maps the wireless iAP2 control client's progress lines to phases. */
     fun onIap2Progress(message: String) {
-        when {
-            message.startsWith("iap2 identification accepted") -> mark(Phase.IDENTIFIED)
-            message.startsWith("iap2 authentication accepted") -> mark(Phase.AUTHENTICATED)
-            message.startsWith("iap2 tx=0x5703 accessory") -> mark(Phase.WIFI_CONFIG)
-            message.startsWith("iap2 tx=0x4301") -> mark(Phase.START_SESSION)
-        }
+        controlPhase(message)?.let { mark(it) }
     }
 
     private fun millis(nanos: Long) = nanos / 1_000_000L
 
     companion object {
+        // CarLink: count the send, including a post-transport first reply, never its separate detail line.
+        internal fun controlPhase(message: String): Phase? = when {
+            message.startsWith("iap2 identification accepted") -> Phase.IDENTIFIED
+            message.startsWith("iap2 authentication accepted") -> Phase.AUTHENTICATED
+            message.startsWith("iap2 tx=0x5703 accessory-wifi-configuration") ||
+                message.startsWith("iap2 tx=0x5703 post-transport accessory-wifi-configuration") -> Phase.WIFI_CONFIG
+            message.startsWith("iap2 tx=0x4301 carplay-start-session") -> Phase.START_SESSION
+            else -> null
+        }
+
         /**
          * CarLink: every phase the first time it is marked in a bring-up, on the marking thread.
          * A host shows the Wi-Fi details and the first AirPlay TCP as progress (RELIABILITY_AUDIT K4).

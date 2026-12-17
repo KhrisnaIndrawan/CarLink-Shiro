@@ -21,6 +21,23 @@ internal class FirstTcpWatchdog(
     private var success = false
     private var cancelTimer: (() -> Unit)? = null
 
+    // CarLink: the first Bonjour queries may finish before the phone joins the car AP.
+    private var lastBrowseNanos: Long? = null
+    private var browseRepeats = 0
+
+    /** Called by the existing Bonjour worker. Space out late polls and never move the TCP deadline. */
+    @Synchronized fun takeHotspotBrowse(): Boolean {
+        val start = firstStartNanos ?: return false
+        if (terminated || success || firstAcceptNanos != null || browseRepeats >= 3) return false
+        val now = nowNanos()
+        val intervalMillis = 3_000L shl browseRepeats // 3, 6, 12 s since the previous browse
+        if ((now - start) / 1_000_000 >= timeoutMillis ||
+            (now - (lastBrowseNanos ?: start)) / 1_000_000 < intervalMillis) return false
+        lastBrowseNanos = now
+        browseRepeats++
+        return true
+    }
+
     @Synchronized fun startSessionSent(sentAtNanos: Long) {
         if (terminated || firstStartNanos != null) return
         firstStartNanos = sentAtNanos

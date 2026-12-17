@@ -6,6 +6,7 @@ import com.shilapi.xcertplay.airplay.AirPlayConfig
 import com.shilapi.xcertplay.airplay.AirPlayDisplayConfig
 import com.shilapi.xcertplay.airplay.AirPlayIdentity
 import com.shilapi.xcertplay.network.CarPlayBonjour
+import com.shilapi.xcertplay.network.CarPlayBonjourEvent // CarLink
 import com.shilapi.xcertplay.network.CarPlayVpnService
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.AirPlayMediaHandler
@@ -14,6 +15,9 @@ import java.net.ServerSocket
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
@@ -66,6 +70,47 @@ class CarPlayBonjourDualStackTest {
         }
         assertEquals(listOf(ipv4, ipv6), received)
         assertEquals(ipv6.scopeId, (received[1] as Inet6Address).scopeId)
+    }
+
+    // CarLink: a late phone must see a new query on the original IPv4 registry.
+    @Test @Config(sdk = [28]) fun hotspotRefreshReusesListenerAndStopsWhenDiscoveryAnswers() {
+        setup()
+        val dns = mock(JmDNS::class.java)
+        `when`(dns.inetAddress).thenReturn(ipv4)
+        val refreshed = CountDownLatch(1)
+        val found = CountDownLatch(1)
+        val checks = AtomicInteger()
+        mockStatic(JmDNS::class.java).use { factory ->
+            factory.`when`<JmDNS> { JmDNS.create(ipv4, "carplay-020000000002") }.thenReturn(dns)
+            CarPlayBonjour(context, config, identity, ipv4.hostAddress, true,
+                onEvent = { event ->
+                    when (event) {
+                        CarPlayBonjourEvent.BrowseRepeated -> refreshed.countDown()
+                        is CarPlayBonjourEvent.Discovery -> found.countDown()
+                        else -> Unit
+                    }
+                },
+                retryControlBrowse = { checks.incrementAndGet() == 1 },
+            ).use { bonjour ->
+                bonjour.start()
+                assertTrue(refreshed.await(3, TimeUnit.SECONDS))
+                val captor = org.mockito.ArgumentCaptor.forClass(ServiceListener::class.java)
+                verify(dns, times(2)).addServiceListener(eq("_carplay-ctrl._tcp.local."), captor.capture())
+                assertSame(captor.allValues[0], captor.allValues[1])
+                verify(dns).registerService(any(ServiceInfo::class.java))
+                val event = mock(javax.jmdns.ServiceEvent::class.java)
+                `when`(event.dns).thenReturn(dns)
+                `when`(event.type).thenReturn("_carplay-ctrl._tcp.local.")
+                `when`(event.name).thenReturn("Test")
+                captor.value.serviceAdded(event)
+                assertTrue(found.await(3, TimeUnit.SECONDS))
+                assertTrue(bonjour.diagnosticSnapshot().contains("bonjourAdded=1"))
+                val after = checks.get()
+                ReflectionHelpers.callInstanceMethod<Unit>(bonjour, "refreshControlBrowse")
+                assertEquals(after, checks.get())
+            }
+            verify(dns, timeout(3_000)).close()
+        }
     }
 
     @Test fun publishesAndBrowsesBothFamiliesAndClosesBothRegistries() {

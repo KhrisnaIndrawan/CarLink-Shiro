@@ -119,7 +119,7 @@ class CarPlayAdapter internal constructor(
                 pieDirect -> CarPlayLinkWatch.NOT_JOINED_MILLIS
                 else -> null
             }
-            if (linkWatch.startAgain(now, silentRetry)) {
+            if (linkWatch.startAgain(now, silentRetry, carHotspot = plan?.path == WirelessPath.CAR_HOTSPOT)) {
                 EventLog.add("CarLink", "${plan?.path} still waiting for AirPlay TCP, requesting StartSession once more")
                 startAgainWanted.set(true)
             }
@@ -190,6 +190,7 @@ class CarPlayAdapter internal constructor(
     override fun stop(onStopped: () -> Unit) {
         // The caller asked: no more events for this session, only the completion.
         listener = null
+        if (watching) stopStartRequests()
         stops++
         Log.i(TAG, "stop requested hasSession=${hooks.hasSession()}")
         // A DiPlay teardown that never calls back held the next start behind it with Home on

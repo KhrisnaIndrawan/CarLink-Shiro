@@ -1794,6 +1794,10 @@ class CarPlayController(
                 // The car hotspot previously used system NSD, which could resolve another interface
                 // or IPv6 while the listener/probe was bound to the AP's IPv4 address.
                 useInterfaceMdns = true,
+                // CarLink: repeat discovery on the same IPv4 car hotspot after a slow join.
+                retryControlBrowse = if (hotspotInfo.backend == WirelessHotspotBackend.MANUAL_HOTSPOT) {
+                    { !isStaleWirelessRun(generation) && watchdog.takeHotspotBrowse() }
+                } else null,
                 onEvent = { event ->
                     debugLog("wireless bonjour: ${event.diagnosticSummary()}")
                     // CarLink: the iPhone's own mDNS reached us, so it is on the link.

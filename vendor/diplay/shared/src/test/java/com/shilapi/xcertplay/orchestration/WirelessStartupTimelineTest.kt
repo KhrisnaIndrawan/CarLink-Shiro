@@ -43,8 +43,23 @@ class WirelessStartupTimelineTest {
         timeline.mark(Phase.FIRST_FRAME)
         assertNull(timeline.mark(Phase.FIRST_FRAME))
         timeline.onIap2Progress("iap2 rx=0x4300 carplay-availability")
-        timeline.onIap2Progress("iap2 tx=0x5703 post-transport accessory-wifi-configuration")
         assertEquals(1, lines.size)
+    }
+
+    // CarLink: a transport notification can be the first request that gets a 0x5703 reply.
+    @Test fun eitherWifiReplyCountsOnceAndTheWireDetailIsNotAnotherReply() {
+        val config = "accessory-wifi-configuration security=WPA_WPA2"
+        for (prefix in listOf("post-transport ", "")) {
+            timeline.restart()
+            lines.clear()
+            timeline.onIap2Progress("iap2 tx=0x5703 security=2 (override=no) bssid=omitted channel=0")
+            assertEquals(0, lines.size)
+            timeline.onIap2Progress("iap2 tx=0x5703 $prefix$config")
+            assertEquals(1, lines.size)
+            timeline.onIap2Progress("iap2 tx=0x5703 $config")
+            timeline.onIap2Progress("iap2 tx=0x5703 post-transport $config")
+            assertEquals(listOf("WIRELESS_TIMING wifi-config start+0ms session=n/a"), lines)
+        }
     }
 
     @Test fun restartTimesANewBringUpFromItsOwnStart() {

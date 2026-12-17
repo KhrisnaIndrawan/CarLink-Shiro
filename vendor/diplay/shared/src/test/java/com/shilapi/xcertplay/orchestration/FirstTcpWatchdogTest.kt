@@ -23,6 +23,42 @@ class FirstTcpWatchdogTest {
     private fun event(owner: AirPlayListenerIdentity = identity, internal: Boolean = false) =
         AirPlayTcpAccepted(owner, internal, now * 1_000_000)
 
+    // CarLink: retry discovery only in the original wait, even with repeated StartSession.
+    @Test fun hotspotDiscoveryIsBoundedAndBacksOffFromTheFirstSend() {
+        val watch = watchdog()
+        assertFalse(watch.takeHotspotBrowse())
+        watch.startSessionSent(0)
+        val times = (0L..30_000L step 500L).filter { at ->
+            now = at
+            if (at == 15_000L) watch.startSessionSent(now * 1_000_000)
+            watch.takeHotspotBrowse()
+        }
+        assertEquals(listOf(3_000L, 9_000L, 21_000L), times)
+        assertEquals(30_000L, deadline)
+        timer!!()
+        assertEquals(1, failures)
+    }
+
+    // CarLink
+    @Test fun delayedWorkerDoesNotCatchUpOrRefreshAfterAcceptStopOrExpiry() {
+        for (stop in listOf("accept", "session", "stop", "deadline")) {
+            now = 0
+            val watch = watchdog()
+            watch.startSessionSent(0)
+            now = 13_000
+            assertTrue(watch.takeHotspotBrowse())
+            assertFalse(watch.takeHotspotBrowse())
+            now = 20_000
+            when (stop) {
+                "accept" -> watch.accepted(event())
+                "session" -> watch.sessionEstablished()
+                "stop" -> watch.terminate()
+                "deadline" -> now = 30_000
+            }
+            assertFalse(stop, watch.takeHotspotBrowse())
+        }
+    }
+
     @Test fun noSuccessfulStartSessionDoesNotArmTimer() {
         watchdog()
         now = 60_000

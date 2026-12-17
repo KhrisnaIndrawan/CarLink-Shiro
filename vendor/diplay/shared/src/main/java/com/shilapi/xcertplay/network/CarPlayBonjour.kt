@@ -39,6 +39,7 @@ data class CarPlayBonjourEndpoint(
 )
 
 sealed interface CarPlayBonjourEvent {
+    object BrowseRepeated : CarPlayBonjourEvent // CarLink: no peer data
     data class Discovery(val stage: Stage, val ipv4Count: Int = 0, val ipv6Count: Int = 0) : CarPlayBonjourEvent {
         enum class Stage { ADDED, NO_MATCHING_ADDRESS, INVALID_PORT }
     }
@@ -59,6 +60,7 @@ sealed interface CarPlayBonjourEvent {
 
 /** Saved reports need discovery outcomes without phone names, addresses, or pairing identifiers. */
 fun CarPlayBonjourEvent.diagnosticSummary(): String = when (this) {
+    CarPlayBonjourEvent.BrowseRepeated -> "control browse repeated" // CarLink
     is CarPlayBonjourEvent.Discovery -> "control discovery stage=$stage ipv4=$ipv4Count ipv6=$ipv6Count"
     is CarPlayBonjourEvent.Resolved ->
         "control resolved family=${if (':' in endpoint.host) "IPv6" else "IPv4"} port=${endpoint.port}"
@@ -143,6 +145,7 @@ class CarPlayBonjour(
     private val useInterfaceMdns: Boolean = false,
     private val onEvent: (CarPlayBonjourEvent) -> Unit = {},
     additionalAddresses: List<InetAddress> = emptyList(),
+    private val retryControlBrowse: (() -> Boolean)? = null, // CarLink: car AP, until the first TCP only
 ) : Closeable {
     // Interface-bound mDNS does not need Android's NSD service, which may be absent on some head units.
     private val nsdManager: NsdManager by lazy {
@@ -409,11 +412,25 @@ class CarPlayBonjour(
         return address
     }
 
+    // CarLink: JmDNS 3.6.5 finishes its initial queries in ~675 ms. Re-adding the
+    // same listener reissues the browse without duplicating it or replacing the AP socket.
+    private fun refreshControlBrowse() {
+        if (retryControlBrowse == null || addedCount.get() != 0 || resolvedCount.get() != 0 ||
+            interfaceServices.isNotEmpty()) return
+        synchronized(lifecycleLock) {
+            val dns = interfaceMdns.singleOrNull() ?: return
+            if (closed || !retryControlBrowse.invoke()) return
+            dns.addServiceListener("$CARPLAY_CONTROL_SERVICE_TYPE.local.", interfaceListener)
+        }
+        emit(CarPlayBonjourEvent.BrowseRepeated)
+    }
+
     private fun runWorker() {
         while (!closed) {
             if (useInterfaceMdns) {
                 try {
                     while (true) emit(discoveryEvents.poll() ?: break)
+                    refreshControlBrowse() // CarLink
                     val (endpoint, address) = interfaceServices.poll(
                         WORKER_POLL_MILLIS, TimeUnit.MILLISECONDS,
                     ) ?: continue
@@ -634,6 +651,7 @@ class CarPlayBonjour(
     private fun emit(event: CarPlayBonjourEvent) {
         if (closed) return
         when (event) {
+            CarPlayBonjourEvent.BrowseRepeated -> Unit // CarLink: a query is not a peer
             is CarPlayBonjourEvent.Discovery -> when (event.stage) {
                 CarPlayBonjourEvent.Discovery.Stage.ADDED -> addedCount.incrementAndGet()
                 CarPlayBonjourEvent.Discovery.Stage.NO_MATCHING_ADDRESS -> addressMismatchCount.incrementAndGet()

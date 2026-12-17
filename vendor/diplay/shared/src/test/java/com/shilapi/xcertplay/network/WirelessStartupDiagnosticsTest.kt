@@ -8,6 +8,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WirelessStartupDiagnosticsTest {
+    // CarLink: the live log has security details, a second line per Wi-Fi reply and a retry suffix.
+    @Test fun wireDetailsDoNotHideOrDoubleCountSends() {
+        val diagnostics = WirelessStartupDiagnostics({ "" }, {})
+        for (prefix in listOf("", "post-transport ")) {
+            diagnostics.controlProgress("iap2 tx=0x5703 ${prefix}accessory-wifi-configuration security=WPA_WPA2")
+            diagnostics.controlProgress("iap2 tx=0x5703 security=2 (override=no) bssid=omitted channel=0")
+        }
+        diagnostics.controlProgress("iap2 tx=0x4301 carplay-start-session")
+        diagnostics.controlProgress(com.shilapi.xcertplay.transport.Iap2WirelessControlClient.START_SESSION_AGAIN_PROGRESS)
+        assertTrue(diagnostics.summary(), diagnostics.summary().contains("wifiConfigs=2 startRequests=2 tcpAccepted=0"))
+        diagnostics.close()
+    }
+
     @Test fun observerExportsSummaryAndAllFourSnapshotLinesSeparately() {
         val sampled = CountDownLatch(4)
         val logs = java.util.concurrent.CopyOnWriteArrayList<String>()

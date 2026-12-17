@@ -259,7 +259,7 @@ class Iap2WirelessControlClient(
         internal const val MAX_CARPLAY_START_SESSION_SENDS = 3
         // CarLink: WirelessStartupTimeline.startSessionAgain
         const val START_SESSION_AGAIN_PROGRESS =
-            "iap2 tx=0x4301 carplay-start-session again: the iPhone joined but opened no AirPlay connection" // CarLink
+            "iap2 tx=0x4301 carplay-start-session again: awaiting AirPlay TCP" // CarLink: a join may be unknown
         private const val START_AGAIN_POLL_MILLIS = 500L // CarLink
 
         /** Malformed optional availability metadata must not change existing control behavior. */

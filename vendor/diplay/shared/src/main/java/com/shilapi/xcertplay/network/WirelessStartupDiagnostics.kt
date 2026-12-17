@@ -1,5 +1,7 @@
 package com.shilapi.xcertplay.network
 
+import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline // CarLink
+import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline.Phase // CarLink
 import java.io.Closeable
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -34,14 +36,15 @@ internal class WirelessStartupDiagnostics(
     }
 
     @Synchronized fun controlProgress(message: String) {
-        when (message) {
-            "iap2 authentication accepted" -> authenticated = true
-            "iap2 tx=0x5703 accessory-wifi-configuration",
-            "iap2 tx=0x5703 post-transport accessory-wifi-configuration" -> wifiConfigs++
-            "iap2 tx=0x4301 carplay-start-session" -> {
+        // CarLink: the progress strings include security and retry details in production.
+        when (WirelessStartupTimeline.controlPhase(message)) {
+            Phase.AUTHENTICATED -> authenticated = true
+            Phase.WIFI_CONFIG -> wifiConfigs++
+            Phase.START_SESSION -> {
                 startRequests++
                 if (firstStartRequestNs == null) firstStartRequestNs = nowNs()
             }
+            else -> Unit
         }
     }
 
