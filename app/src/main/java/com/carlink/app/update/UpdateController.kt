@@ -228,28 +228,35 @@ class UpdateController(
             else -> null
         } ?: return
         if (job?.isActive == true) return
-        val file = File(downloadDir, "update-${release.version}.apk")
         _state.value = UpdateState.Downloading(release, 0L, release.apkSize.takeIf { it > 0 })
         job = scope.launch {
+            var partial: File? = null
             try {
                 val checksum = withContext(io) { http.getText(release.checksumUrl) }
                 val expected = checksum.takeIf { it.code in 200..299 }?.body?.let(ReleaseParser::parseChecksum)
                 if (expected == null) {
-                    fail(release, UpdateError.CHECKSUM_MISSING, file)
+                    fail(release, UpdateError.CHECKSUM_MISSING, null)
                     return@launch
                 }
                 val context = coroutineContext
                 var lastPercent = -1L
-                withContext(io) {
-                    http.download(release.apkUrl, file, isCancelled = { !context.isActive }) { bytes, total ->
+                val file = withContext(io) {
+                    // A cancelled read can still be unwinding while a retry downloads the same release.
+                    downloadDir.mkdirs()
+                    val target = File.createTempFile("update-${release.version}-", ".apk", downloadDir)
+                    partial = target
+                    http.download(release.apkUrl, target, isCancelled = { !context.isActive }) { bytes, total ->
                         val percent = if (total != null && total > 0) bytes * 100 / total else bytes / (512 * 1024)
                         if (percent != lastPercent) {
                             lastPercent = percent
                             _state.update { s ->
-                                if (s is UpdateState.Downloading && s.release == release) s.copy(bytes = bytes, total = total ?: s.total) else s
+                                if (context.isActive && s is UpdateState.Downloading && s.release == release) {
+                                    s.copy(bytes = bytes, total = total ?: s.total)
+                                } else s
                             }
                         }
                     }
+                    target
                 }
                 _state.value = UpdateState.Verifying(release)
                 val failure = withContext(io) { verifier.verify(file, expected) }
@@ -261,18 +268,23 @@ class UpdateController(
                 verifiedFile = file
                 installOrAsk(release, file)
             } catch (cancelled: CancellationException) {
-                file.delete()
+                partial?.delete()
                 throw cancelled
             } catch (_: DownloadCancelledException) {
-                file.delete()
+                partial?.delete()
             } catch (e: IOException) {
+                // A blocking checksum or APK read can time out after Cancel. It no longer owns the dialog.
+                if (!isActive) {
+                    partial?.delete()
+                    return@launch
+                }
                 log("download failed: ${e.message}")
-                fail(release, UpdateError.DOWNLOAD, file, e.message)
+                fail(release, UpdateError.DOWNLOAD, partial, e.message)
             }
         }
     }
 
-    /** Cancel a download or a pending permission; the offer stays open. */
+    /** Cancel a download or an install waiting for permission or a quiet session. */
     fun cancel() {
         val release = when (val s = _state.value) {
             is UpdateState.Downloading -> s.release
@@ -311,7 +323,8 @@ class UpdateController(
     private fun resumeAfterPermission() {
         val waiting = _state.value as? UpdateState.NeedsPermission ?: return
         val file = verifiedFile ?: return
-        if (!installer.canInstall()) return
+        // Home may resume repeatedly while one permitted install is waiting for projection to end.
+        if (job?.isActive == true || !installer.canInstall()) return
         job = scope.launch { installOrAsk(waiting.release, file) }
     }
 

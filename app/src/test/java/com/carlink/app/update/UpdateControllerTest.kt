@@ -2,8 +2,12 @@ package com.carlink.app.update
 
 import android.app.Application
 import com.carlink.app.ui.UiPreferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,10 +21,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /**
- * The updater's flow with fakes for GitHub, the verifier's inspector and the installer. Every
- * fake answers at once and the dispatcher is Unconfined, so each call runs to its end.
+ * The updater's flow with fakes for GitHub, the verifier's inspector and the installer.
+ * Only the cancellation tests need a real blocking read on the IO dispatcher.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = Application::class)
@@ -54,12 +62,18 @@ class UpdateControllerTest {
         }
     }
 
-    private var quiet: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private var quiet: CompletableDeferred<Unit>? = null
 
-    private fun controller(supported: Boolean = true, prefs: UpdatePrefs = this.prefs): UpdateController {
+    private fun controller(
+        supported: Boolean = true,
+        prefs: UpdatePrefs = this.prefs,
+        http: UpdateHttp = this.http,
+        scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
+        io: CoroutineContext = Dispatchers.Unconfined,
+    ): UpdateController {
         downloadDir = File(temp.root, "updates")
         return UpdateController(
-            scope = CoroutineScope(Dispatchers.Unconfined), io = Dispatchers.Unconfined,
+            scope = scope, io = io,
             source = { checks++; outcome }, http = http,
             verifier = UpdateVerifier(JavaSha256, { facts }, ReleaseRepo.UPSTREAM, 10000L),
             installer = installer, prefs = prefs, current = AppVersion(1, 0, 0), supported = supported,
@@ -67,8 +81,108 @@ class UpdateControllerTest {
         )
     }
 
+    @Test fun cancelledReadCannotDeleteARetry() = cancelBlockedRead(ReadFailure.CANCELLED)
+
+    @Test fun lateApkTimeoutCannotFailARetry() = cancelBlockedRead(ReadFailure.APK_TIMEOUT)
+
+    @Test fun lateChecksumTimeoutCannotFailARetry() = cancelBlockedRead(ReadFailure.CHECKSUM_TIMEOUT)
+
+    private enum class ReadFailure { CANCELLED, APK_TIMEOUT, CHECKSUM_TIMEOUT }
+
+    /** Hold the first read until a retry of the same release has passed verification. */
+    private fun cancelBlockedRead(failure: ReadFailure) = runBlocking {
+        withTimeout(15_000) {
+            val blocked = CompletableDeferred<Unit>()
+            val finish = CountDownLatch(1)
+            val oldProgress = CompletableDeferred<(Long, Long?) -> Unit>()
+            val transport = object : UpdateHttp by http {
+                override fun getText(url: String, accept: String?): HttpText {
+                    if (failure == ReadFailure.CHECKSUM_TIMEOUT && blocked.complete(Unit)) {
+                        check(finish.await(10, TimeUnit.SECONDS))
+                        throw SocketTimeoutException()
+                    }
+                    return http.getText(url, accept)
+                }
+
+                override fun download(
+                    url: String, destination: File, isCancelled: () -> Boolean, onProgress: (Long, Long?) -> Unit,
+                ) {
+                    if (blocked.complete(Unit)) {
+                        oldProgress.complete(onProgress)
+                        destination.parentFile!!.mkdirs()
+                        destination.writeText("partial")
+                        check(finish.await(10, TimeUnit.SECONDS))
+                        check(isCancelled())
+                        destination.delete() // UpdateHttp removes its partial file on failure.
+                        if (failure == ReadFailure.APK_TIMEOUT) throw SocketTimeoutException()
+                        throw DownloadCancelledException()
+                    }
+                    http.download(url, destination, isCancelled, onProgress)
+                }
+            }
+            installer.allowed = false
+            val c = controller(http = transport, scope = this, io = Dispatchers.IO)
+            c.checkNow()
+            coroutineContext.job.children.single().join()
+            c.download()
+            val cancelled = coroutineContext.job.children.single()
+            try {
+                blocked.await()
+                c.cancel()
+                c.download()
+                if (oldProgress.isCompleted) {
+                    // The retry has its own progress even if an old read just returned more bytes.
+                    oldProgress.await()(99L, 100L)
+                    assertEquals(0L, (c.state.value as UpdateState.Downloading).bytes)
+                }
+                coroutineContext.job.children.single { it !== cancelled }.join()
+                assertEquals(UpdateState.NeedsPermission(release), c.state.value)
+            } finally {
+                finish.countDown()
+            }
+            cancelled.join()
+            assertEquals(UpdateState.NeedsPermission(release), c.state.value)
+            assertEquals(apkBytes, downloadDir.listFiles()!!.single().readText())
+            installer.allowed = true
+            c.maybeAutoCheck(sessionQuiet = true)
+            coroutineContext.job.children.single().join()
+            assertEquals(listOf(apkBytes), installer.installed)
+        }
+    }
+
+    /** Home resumes many times while the permitted install waits for the session to end: one install. */
+    @Test fun resumingHomeAgainStartsNoSecondInstall() {
+        quiet = CompletableDeferred()
+        installer.allowed = false
+        val c = controller()
+        c.checkNow()
+        c.download()
+        assertEquals(UpdateState.NeedsPermission(release), c.state.value)
+        installer.allowed = true
+        repeat(3) { c.maybeAutoCheck(sessionQuiet = false) }
+        quiet!!.complete(Unit)
+        assertEquals(UpdateState.Installing(release), c.state.value)
+        assertEquals(1, installer.installed.size)
+    }
+
+    /** Cancel reaches the install that waits for the session to end, however often Home resumed. */
+    @Test fun cancelStopsTheInstallWaitingForTheSession() {
+        quiet = CompletableDeferred()
+        installer.allowed = false
+        val c = controller()
+        c.checkNow()
+        c.download()
+        installer.allowed = true
+        repeat(3) { c.maybeAutoCheck(sessionQuiet = false) }
+        c.cancel()
+        assertEquals(UpdateState.Available(release), c.state.value)
+        quiet!!.complete(Unit)
+        assertEquals("nothing installs and nothing fails after Cancel", UpdateState.Available(release), c.state.value)
+        assertTrue(installer.installed.isEmpty())
+    }
+
     @Test fun installWaitsUntilNoSessionRuns() {
-        quiet = kotlinx.coroutines.CompletableDeferred()
+        quiet = CompletableDeferred()
         val c = controller()
         c.checkNow()
         c.download()
@@ -285,6 +399,14 @@ class UpdateControllerTest {
         downloadFails = false
         c.download()
         assertEquals(UpdateState.Installing(release), c.state.value)
+    }
+
+    @Test fun unavailableDownloadDirectoryIsRetryable() {
+        File(temp.root, "updates").writeText("not a directory")
+        val c = assertFailure(UpdateError.DOWNLOAD)
+        assertTrue(downloadDir.delete())
+        c.download()
+        assertEquals(listOf(apkBytes), installer.installed)
     }
 
     @Test fun staleDownloadsAreRemovedAtStart() {
