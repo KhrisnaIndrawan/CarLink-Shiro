@@ -35,11 +35,15 @@ reviewed. Check later revisions against the fork before merging them.
 | [#153](https://github.com/F-e-n-y-x/CarLink/pull/153) | `9ee206e5` | The ZJ Bluetooth socket path needs a matching external module and a real iPhone handshake. It does not change an established Android Bluetooth session. |
 | [#155](https://github.com/F-e-n-y-x/CarLink/pull/155) | `426cb35c` | The wheel and audio integration is specific to FCE firmware. Validate input ownership and call recovery on matching hardware first. |
 
-## Hotspot scope
+## Android 9 follow-up in Shiro 1.0.23
 
-The channel change in #120 affects Android Auto Wi-Fi Direct only.
+On 17 December 2026 the 16 open PRs still matched the revisions above. Shiro had
+no open PRs. The follow-up adapts #120 to Android 9 and addresses three Shiro
+CarPlay reports. The original change in 1.0.22 covered Android Auto on Android 10 and later.
 [Android reports the group frequency from API 29](https://developer.android.com/reference/android/net/wifi/p2p/WifiP2pGroup#getFrequency()).
-It leaves Android 9, CarPlay and the built-in car hotspot unchanged. We also reviewed
+Shiro uses a read-only driver query on API 28. See [Wi-Fi channels on Android 9](SHIRO.md#wi-fi-channels-on-android-9).
+
+We also reviewed
 the closed [dual-stack proposal #104](https://github.com/F-e-n-y-x/CarLink/pull/104#issuecomment-7228475970).
 The author still saw the problem on an iPhone personal hotspot. Keep IPv4 for the
 car hotspot and distinguish these two network paths in any follow-up test.

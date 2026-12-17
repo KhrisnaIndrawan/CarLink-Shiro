@@ -259,6 +259,56 @@ class GitHubIssueReportTest {
         assertTrue(p.getValue("what_happened").contains("problem=PHONE_DID_NOT_ANSWER"))
     }
 
+    @Test fun shiroQuickReportKeepsTheWirelessStepAndTheTwoDifferentFrequencies() {
+        val session = failedSession.copy(engine = Engine.CARPLAY, phoneName = "iPhone",
+            problem = LinkProblem.PHONE_DID_NOT_JOIN, reason = FailureReason.PHONE_DID_NOT_JOIN)
+        val log = listOf(
+            line(30_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(29_900, LogSource.CARLINK, "CarLink: CARPLAY starting on Wi-Fi Direct (attempt 1) #s7"),
+            line(29_800, LogSource.CARPLAY, "WIRELESS_TIMING bring-up start+0ms"),
+            line(29_500, LogSource.CARPLAY, "Wi-Fi P2P channel requestedMHz=5200 actualMHz=2437 matched=false"),
+            line(29_100, LogSource.CARPLAY, "WIRELESS_TIMING rfcomm-connected start+700ms"),
+            line(28_600, LogSource.CARPLAY, "WIRELESS_TIMING start-session start+1200ms session+0ms other=HiddenPhone"),
+            line(28_500, LogSource.CARPLAY, "WIRELESS_TIMING hidden-device start+1300ms"),
+            line(18_724, LogSource.CARLINK, "CarLink: CARPLAY stopped in 393 ms #s7"),
+        ).asReversed()
+        val input = facts(session, log, title = "Your iPhone did not join the car's Wi-Fi").copy(
+            device = GitHubIssueReport.Device("Alps", "ac8257_demo", "ac8257", "ac8257_demo", "12.0", 28,
+                2000, 1200, 1333, 800, densityDpi = 240),
+            hardware = com.carlink.core.connection.DeviceSignals(3833, false, 8, listOf("arm64-v8a"), 2000, null),
+            stereoBluetooth = GitHubIssueReport.StereoBluetooth("NONE", ""))
+        val digest = GitHubIssueReport.digest(input)
+        assertTrue(digest, digest.contains("step=start-session rfcomm=up reqMHz=5200 liveMHz=2437 end=11276ms"))
+        assertTrue(digest.contains("module=NONE"))
+        val report = GitHubIssueReport.build(input, ReleaseRepo.SHIRO)
+        assertTrue("${report.quickUrl.length}", report.quickUrl.length <= GitHubIssueReport.QUICK_URL_BUDGET)
+        val quick = params(URLDecoder.decode(report.quickUrl.substringAfter("return_to="), "UTF-8"))
+        assertTrue(quick.getValue("what_happened").startsWith(digest))
+        assertFalse(report.quickUrl.contains("HiddenPhone"))
+        assertFalse(report.quickUrl.contains("hidden-device"))
+        assertTrue(params(report.url).getValue("what_happened").contains("liveMHz=2437"))
+    }
+
+    @Test fun hotspotDigestDescribesOnlyTheMostRecentBringUpInThatSession() {
+        val session = failedSession.copy(engine = Engine.CARPLAY, path = WirelessPath.CAR_HOTSPOT,
+            problem = LinkProblem.BLUETOOTH, reason = FailureReason.BLUETOOTH)
+        val log = listOf(
+            line(100_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
+            line(99_000, LogSource.CARPLAY, "WIRELESS_TIMING rfcomm-connected start+5ms"),
+            line(98_000, LogSource.CARPLAY, "wireless endpoint addressCount=1 family=IPv4 port=7000 channel=36 security=WPA2"),
+            line(40_000, LogSource.CARPLAY, "WIRELESS_TIMING bring-up start+0ms"),
+            line(39_000, LogSource.CARPLAY, "WIRELESS_TIMING rfcomm-dial start+10ms"),
+            line(38_000, LogSource.CARPLAY, "WIRELESS_TIMING bonjour-started start+50ms"),
+            line(9_523, LogSource.CARLINK, "CarLink: CARPLAY stopped in 338 ms #s7"),
+            line(8_000, LogSource.CARLINK, "CarLink: start ANDROID_AUTO WIRELESS known=true #s8"),
+            line(7_000, LogSource.CARPLAY, "WIRELESS_TIMING tcp-accepted start+500ms"),
+        ).asReversed()
+        val digest = GitHubIssueReport.digest(facts(session, log))
+        assertTrue(digest, digest.contains("step=bonjour-started rfcomm=dial end=90477ms"))
+        assertFalse(digest.contains("ch=36"))
+        assertFalse(GitHubIssueReport.digest(facts(session.copy(sessionNumber = 5), log)).contains("step="))
+    }
+
     @Test fun digestNamesTheFailureTheStopPointAndTheDevice() {
         val log = listOf(
             line(30_000, LogSource.CARLINK, "CarLink: start ANDROID_AUTO WIRELESS known=true #s7"),
@@ -269,8 +319,8 @@ class GitHubIssueReportTest {
             hardware = com.carlink.core.connection.DeviceSignals(1_900, true, 4, listOf("armeabi-v7a"), 1_300, null),
             quirkProfile = "unisoc-sc9863a"))
         assertEquals("Digest: AA/WIRELESS/WIFI_DIRECT failed problem=PHONE_DID_NOT_ANSWER " +
-            "stop=group-created +3000ms ram=1900MB(low) bt=FYT_MODULE quirks=unisoc-sc9863a", digest)
-        assertEquals("Digest: bt=FYT_MODULE", GitHubIssueReport.digest(facts(session = null)))
+            "stop=group-created +3000ms ram=1900MB(low) module=FYT_MODULE quirks=unisoc-sc9863a", digest)
+        assertEquals("Digest: module=FYT_MODULE", GitHubIssueReport.digest(facts(session = null)))
         assertTrue(GitHubIssueReport.digest(facts(session = failedSession.copy(reason = FailureReason.entries.first {
             it.name != "PHONE_DID_NOT_ANSWER" }))).contains(" reason="))
     }

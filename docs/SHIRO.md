@@ -57,6 +57,14 @@ is public. Anyone can read a published issue and see the GitHub account that pos
 3. Sign in to GitHub, edit the form, remove private details and submit it. Opening a
    form does not publish an issue. No access token is needed for this flow.
 
+In Shiro 1.0.23 the reviewed report can include the last CarPlay wireless
+`step`. `rfcomm=dial` means Shiro started the Bluetooth connection. `rfcomm=up`
+means it opened. `module=NONE` means the stereo probe found no separate
+Bluetooth module. On Wi-Fi Direct, compare the requested `reqMHz` with the
+measured `liveMHz`. An unknown reading means the driver did not expose a usable
+frequency. On the car hotspot, `ch` gives the channel hint sent to the phone.
+These extra fields are limited to reviewed reports.
+
 ### Optional automatic reports
 
 Automatic reports start **off**. On signed Shiro releases from 1.0.21, the fork
@@ -143,6 +151,27 @@ does not measure Wi-Fi signal strength. Use the additional signal when available
 | `PHONE_NEVER_REACHED_CAR` | After initial authentication, the iPhone did not open the AirPlay TCP connection. Check the reported network path. |
 | `WIFI_SETUP_FAILED` | Check the selected wireless method, hotspot state and saved network details. |
 
+## Wi-Fi channels on Android 9
+
+Shiro uses Android's API level. A stereo reporting SDK 28 runs the Android 9
+connection path even when its settings show a newer Android version.
+
+* **Wi-Fi Direct with CarPlay** uses the car's connected Wi-Fi channel when
+  supported in Auto. Shiro checks the new group's frequency and gives the
+  iPhone the channel the driver actually chose when it can read it. On Android 9
+  Shiro allows at least 15 seconds for a join. If the iPhone is still silent
+  nine seconds after both setup messages, Shiro can repeat StartSession once.
+  An unverified Auto hint becomes channel zero on that retry so the iPhone can
+  search for the same network. A manual choice or evidence of a join keeps the hint.
+* **Wi-Fi Direct with Android Auto** can match an associated 5 GHz network on
+  channels 36, 40, 44, 48, 149, 153, 157, 161 and 165. A retained group can move
+  only when Shiro owns it, can measure a different channel and sees no phone or
+  active handshake. The driver can reject channel selection. In that case Shiro
+  falls back to ordinary group creation.
+* **Car hotspot** uses the stereo's existing access point. If Android reports
+  no channel, Shiro can read a dedicated AP interface such as `ap0`. The
+  channel check leaves the stereo's hotspot settings unchanged.
+
 ## Wireless CarPlay
 
 On Wi-Fi Direct, an empty client list gets a 12-second grace period. Decrypted audio or
@@ -154,6 +183,9 @@ For the car hotspot, the engine uses IPv4. A late join can trigger one extra Sta
 request. If discovery stays silent after both setup messages, the app requests it again
 after 15 seconds. CarLink allows at least 32 seconds for this join and respects the
 engine's own retry after its 30-second TCP timeout. The overall deadline remains bounded.
+When that overall deadline expires while joining Wi-Fi or waiting for a picture,
+Shiro reports the stage reached. A Bluetooth error in older reports at about
+90 seconds could also result from repeated Wi-Fi timeouts.
 
 For an on-device check, choose each method under **Settings → Connection** and test
 music and navigation with the car parked. Save **Diagnostics → Share log** privately

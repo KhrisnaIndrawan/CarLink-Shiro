@@ -8,6 +8,7 @@ import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.Transport
 import com.carlink.core.diagnostics.LogMasking
 import com.carlink.core.settings.WirelessPath
+import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline.Phase
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -237,6 +238,23 @@ object GitHubIssueReport {
             quickFields.remove("log")
             quickUrl = trimWhat(quickFields, QUICK_URL_BUDGET)
         }
+        // Pie head units can spend the remaining space on a long firmware label and the
+        // repeated Home message. Keep the whole digest in the smallest code.
+        if (quickUrl.length > QUICK_URL_BUDGET) {
+            quickFields["what_happened"] = digest
+            quickUrl = qrUrl(quickFields)
+        }
+        if (quickUrl.length > QUICK_URL_BUDGET) {
+            val d = facts.device
+            quickFields["screen"] = clean("${d.model.take(32)} SDK ${d.sdk} ${d.widthPx}x${d.heightPx}", facts.secrets)
+            quickUrl = qrUrl(quickFields)
+        }
+        if (quickUrl.length > QUICK_URL_BUDGET) {
+            quickFields.remove("phone")
+            quickFields["title"] = listOfNotNull(quickFields["projection"], facts.session?.problem?.name)
+                .joinToString(" ").ifBlank { "Connection report" }
+            quickUrl = qrUrl(quickFields)
+        }
         fun shortLink(budget: Int): String {
             val fields = LinkedHashMap(head)
             fields["what_happened"] = qrWhat
@@ -298,15 +316,20 @@ object GitHubIssueReport {
     fun digest(facts: Facts): String {
         val s = facts.session
         val h = facts.hardware
+        val stop = s?.engine?.let { timeline(facts.log, it) }?.substringAfterLast(" · ")
+        val step = s?.let { carPlayProgress(facts.log, it) }
         return "Digest: " + listOfNotNull(
             s?.let { listOfNotNull(it.engine?.let { e -> if (e == Engine.CARPLAY) "CP" else "AA" }, it.transport?.name, it.path?.name).joinToString("/") }
                 ?.takeIf { it.isNotEmpty() },
             s?.let { if (it.failed) "failed" else "no-failure" },
             s?.problem?.let { "problem=$it" },
             s?.reason?.takeIf { it.name != s.problem?.name }?.let { "reason=$it" },
-            s?.engine?.let { timeline(facts.log, it) }?.substringAfterLast(" · ")?.let { "stop=$it" },
+            // A teardown duration alone hid the last wireless step in Shiro reports #2–4.
+            step,
+            if (step == null) stop?.let { "stop=$it" }
+            else stop?.substringAfterLast(" +")?.takeIf { it.matches(Regex("[0-9]+ms")) }?.let { "end=$it" },
             h?.let { "ram=${it.totalRamMb}MB" + if (it.lowRamDevice) "(low)" else "" },
-            facts.stereoBluetooth?.let { "bt=${it.classification}" },
+            facts.stereoBluetooth?.let { "module=${it.classification}" },
             facts.quirkProfile?.let { "quirks=$it" },
         ).joinToString(" ")
     }
@@ -420,6 +443,7 @@ object GitHubIssueReport {
             (s.phoneModel ?: s.phoneOs)?.let { "Phone: " + listOfNotNull(s.phoneModel, s.phoneOs?.let { v -> "OS $v" }).joinToString(", ") },
             s.problem?.let { "LinkProblem: $it" },
             s.reason?.let { "FailureReason: $it" },
+            if (short) null else carPlayProgress(facts.log, s)?.let { "Wireless progress: $it" },
             s.detail?.takeIf { it.isNotBlank() }?.let { "Engine detail: " + (if (short) it.take(120) else it.take(600)) },
             if (short) null else s.engine?.let { timeline(facts.log, it) }?.let { "Timeline: $it" },
         )
@@ -434,6 +458,58 @@ object GitHubIssueReport {
 
     fun sessionNumber(start: LogLine): Int? = START.find(start.text)?.groupValues?.get(2)?.toIntOrNull()
 
+    /** Only known milestones and channel numbers from the last wireless bring-up. Never copy
+     * arbitrary vendor messages, group names, phone identifiers or addresses into this field. */
+    private fun carPlayProgress(log: List<LogLine>, session: Session): String? {
+        if (!session.failed || session.engine != Engine.CARPLAY || session.transport != Transport.WIRELESS ||
+            session.path !in setOf(WirelessPath.WIFI_DIRECT, WirelessPath.CAR_HOTSPOT)) return null
+        val start = lastStart(log, Engine.CARPLAY) ?: return null
+        if (!start.text.startsWith("CarLink: start CARPLAY WIRELESS ") ||
+            session.sessionNumber?.let { it != sessionNumber(start) } == true) return null
+        val end = nextStartTime(log, start)
+        var last: Phase? = null
+        var rfcomm: String? = null
+        var requested: Int? = null
+        var channel: Int? = null
+        var radioSeen = false
+        for (line in log) { // newest first
+            if (line.timeMillis < start.timeMillis) break
+            if (line.timeMillis >= end) continue
+            if (line.source == LogSource.CARLINK && line.text.startsWith("CarLink: CARPLAY starting on ")) break
+            if (line.source != LogSource.CARPLAY) continue
+            val label = WIRELESS_PHASE.find(line.text)?.groupValues?.get(1)
+            val phase = label?.let { name -> Phase.entries.firstOrNull { it.label == name } }
+            if (phase != null) {
+                if (last == null) last = phase
+                if (rfcomm == null && phase == Phase.RFCOMM_CONNECTED) rfcomm = "up"
+                if (rfcomm == null && phase == Phase.RFCOMM_DIAL) rfcomm = "dial"
+                if (phase == Phase.BRING_UP || phase == Phase.CONTROLLER_START) break
+            }
+            if (radioSeen) continue
+            if (session.path == WirelessPath.WIFI_DIRECT) {
+                val match = P2P_RADIO.find(line.text) ?: continue
+                requested = match.groupValues[1].toIntOrNull()
+                channel = match.groupValues[2].toIntOrNull()
+                radioSeen = true
+            } else {
+                val match = AP_ENDPOINT.find(line.text) ?: continue
+                channel = match.groupValues[1].toIntOrNull()?.takeIf { it in 1..196 }
+                radioSeen = true
+            }
+        }
+        val phase = last ?: return null
+        return listOfNotNull(
+            "step=${phase.label}", rfcomm?.let { "rfcomm=$it" },
+            requested?.let { "reqMHz=$it" },
+            if (!radioSeen) null else if (session.path == WirelessPath.WIFI_DIRECT) "liveMHz=${channel ?: "unknown"}"
+            else "ch=${channel ?: "auto"}",
+        ).joinToString(" ")
+    }
+
+    private fun nextStartTime(log: List<LogLine>, start: LogLine): Long =
+        log.filter { it.source == LogSource.CARLINK && it.timeMillis > start.timeMillis && START.containsMatchIn(it.text) }
+            .minOfOrNull { it.timeMillis } ?: Long.MAX_VALUE
+
     /**
      * The last [engine] session as "step +ms" steps from CarLink's start line: the engine's
      * WIRED_/WIRELESS_TIMING milestones and CarLink's lines of that session, until the next start.
@@ -441,8 +517,7 @@ object GitHubIssueReport {
     fun timeline(log: List<LogLine>, engine: Engine): String? {
         val start = lastStart(log, engine) ?: return null
         val tag = Regex("#s${sessionNumber(start) ?: return null}\\b")
-        val end = log.filter { it.source == LogSource.CARLINK && it.timeMillis > start.timeMillis && START.containsMatchIn(it.text) }
-            .minOfOrNull { it.timeMillis } ?: Long.MAX_VALUE
+        val end = nextStartTime(log, start)
         val engineSource = if (engine == Engine.CARPLAY) LogSource.CARPLAY else LogSource.ANDROID_AUTO
         val steps = log.asReversed().filter { it.timeMillis >= start.timeMillis && it.timeMillis < end }.mapNotNull { line ->
             val name = when {
@@ -677,6 +752,9 @@ object GitHubIssueReport {
     private val TIMING = Regex("\\b(WIRED|WIRELESS)_TIMING\\b")
     private val START = Regex("^CarLink: start (CARPLAY|ANDROID_AUTO) \\S+.*#s(\\d+)\\b")
     private val TIMING_STEP = Regex("\\b(WIRED|WIRELESS)_TIMING (\\S+)")
+    private val WIRELESS_PHASE = Regex("""\bWIRELESS_TIMING ([a-z0-9-]+) start\+\d+ms\b""")
+    private val P2P_RADIO = Regex("""\bWi-Fi P2P channel requestedMHz=(auto|[25]\d{3}) actualMHz=(unavailable|[25]\d{3}) matched=""")
+    private val AP_ENDPOINT = Regex("""\bwireless endpoint addressCount=\d+ family=IPv[46] port=\d+ channel=(\d{1,3}) security=""")
     private val IPHONE_PEER = Regex("Phone display peer model=(\\S+) ios=(\\S+)")
     private val ANDROID_PEER = Regex("Service Discovery Request: .*? brand=(.+)$")
     // An owner's name before a phone name: "Ayush's S25 Ultra", "Carlos’ iPhone" (not CarLink's own words).
