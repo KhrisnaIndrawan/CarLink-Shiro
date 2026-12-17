@@ -2,6 +2,14 @@
 <resources>
     <!-- Floating switcher: the round button over CarPlay / Android Auto and the panel it opens. -->
     <string name="carlink_switcher_bubble">CarLink controls</string>
+    <string name="carlink_switcher_volume">Media volume</string>
+    <string name="carlink_switcher_call_volume">Call volume</string>
+    <string name="carlink_switcher_volume_percent">%1$d%%</string>
+    <string name="carlink_switcher_mute">Mute media</string>
+    <string name="carlink_switcher_unmute">Unmute media</string>
+    <string name="carlink_switcher_muted">Muted</string>
+    <string name="carlink_switcher_fixed_volume">Use your stereo’s volume controls.</string>
+    <string name="carlink_switcher_fixed_route">This stereo plays Android Auto music through the car’s Bluetooth.</string>
     <!-- %1$s: the running engine, %2$s: the engine that starts, %3$s: the phone switched to. -->
     <string name="carlink_switcher_switch_body">%1$s will stop. %2$s starts on %3$s.</string>
     <!-- %1$s: the phone (or the engine when the phone has no name). -->

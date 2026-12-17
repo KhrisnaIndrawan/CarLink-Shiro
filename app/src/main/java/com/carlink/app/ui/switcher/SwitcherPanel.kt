@@ -29,11 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +57,11 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.carlink.app.R
 import com.carlink.app.switcher.SafeInsets
+import com.carlink.app.switcher.PanelVolume
 import com.carlink.app.switcher.Spot
 import com.carlink.app.switcher.panelSpot
 import com.carlink.app.ui.components.engineName
@@ -81,7 +87,6 @@ import com.carlink.app.ui.flow.flowSizes
 import com.carlink.app.ui.flow.flowText
 import com.carlink.app.ui.flow.flowTitle
 import com.carlink.app.ui.home.DockCellBody
-import com.carlink.app.ui.home.KvRow
 import com.carlink.app.ui.home.NoticeBox
 import com.carlink.app.ui.home.PanelHeader
 import com.carlink.app.ui.home.PanelRow
@@ -101,16 +106,16 @@ import com.carlink.core.core.Transport
 import com.carlink.core.detect.PairedPhone
 import com.carlink.core.settings.InterfaceSize
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /*
  * The floating switcher's panel, built from Home's own Flow Pro parts (ui/home/HomeFlowUi.kt): the
  * "This connection" panel, the Switch phone row, Home's dock cells in small and its live steps.
- * One level and no scrolling, except the Picture size page and the phone list (board:
- * /DATA/carlink-ui-floating-button-concept.png). SwitcherController puts it in an overlay window.
+ * SwitcherController puts it in an overlay window.
  */
 
-/** The panel's pages: the main one, the phone list (several other phones), Picture size, and the in-place confirmations. */
-enum class SwitcherPage { MAIN, PHONES, SIZE, CONFIRM_SWITCH, CONFIRM_DISCONNECT }
+/** The session, quick controls, other phones and in-place confirmations. */
+enum class SwitcherPage { MAIN, PHONES, SIZE, SOUND, CONFIRM_SWITCH, CONFIRM_DISCONNECT }
 
 /** Everything the panel shows; built by SwitcherController, faked by the gallery. */
 @Immutable
@@ -135,6 +140,10 @@ data class SwitcherUi(
     val sizePending: Boolean = false,
     /** The screen dimmer's step (0 = off), an index into switcher/ScreenDimmer.ALPHAS. */
     val dimmer: Int = 0,
+    /** Null when Android fixes the level or denies access to the mixer. */
+    val volume: PanelVolume? = null,
+    /** Saved for the next connection. Null when the head unit requires Bluetooth music. */
+    val soundThroughCarBluetooth: Boolean? = false,
     val page: SwitcherPage = SwitcherPage.MAIN,
     /** The phone [SwitcherPage.CONFIRM_SWITCH] asks about. */
     val confirmPhone: PairedPhone? = null,
@@ -150,6 +159,9 @@ interface SwitcherActions {
     fun askSwitch(phone: PairedPhone) {}
     fun switchTo(phone: PairedPhone) {}
     fun setDimmer(level: Int) {}
+    fun setVolume(shown: PanelVolume, index: Int) {}
+    fun toggleMute(shown: PanelVolume) {}
+    fun setSoundThroughCarBluetooth(on: Boolean) {}
     fun setInterfaceSize(size: InterfaceSize) {}
     /** Smaller / Larger: [percent] (100 % = Small) as Settings' Custom size, applied live where the session can. */
     fun setSizePercent(percent: Int) {}
@@ -213,6 +225,7 @@ fun SwitcherPanel(ui: SwitcherUi, actions: SwitcherActions, modifier: Modifier =
                 }
                 SwitcherPage.PHONES -> PhonesPage(ui, actions)
                 SwitcherPage.SIZE -> SizePage(ui, actions)
+                SwitcherPage.SOUND -> SoundPage(ui, actions)
                 SwitcherPage.CONFIRM_SWITCH -> ui.confirmPhone?.let { phone ->
                     val current = ui.link.engine?.let { engineName(it) }.orEmpty()
                     val next = phone.kind.engine?.let { engineName(it) }.orEmpty()
@@ -303,9 +316,11 @@ private fun ColumnScope.SessionPage(ui: SwitcherUi, content: SwitcherContent, ac
     val minutes = (elapsed / 60_000).toInt()
     PanelHeader(stringResource(R.string.carlink_home_connection_title),
         ui.connectedSince?.let { pluralStringResource(R.plurals.carlink_home_connection_minutes, minutes, minutes) })
-    KvRow(R.string.carlink_home_kv_phone, link.phoneName?.let(::isolate) ?: "", first = true)
-    KvRow(R.string.carlink_home_kv_running, link.engine?.let { engineName(it) } ?: "")
-    sessionPath(link)?.let { KvRow(R.string.carlink_home_kv_path, it) }
+    val engine = link.engine?.let { engineName(it) }
+    val phone = link.phoneName?.takeIf { it.isNotBlank() }?.let(::isolate)
+    val detail = listOfNotNull(engine?.takeIf { phone != null }, sessionPath(link)).joinToString(" · ")
+    PanelRow(switcherIcon(link.engine).res ?: R.drawable.carlink_ic_smartphone,
+        phone ?: engine ?: stringResource(R.string.carlink_home_kv_phone), detail.takeIf { it.isNotEmpty() }, null, first = true)
     when (content.switchRow) {
         SwitchRow.NONE -> Unit
         SwitchRow.ONE -> {
@@ -325,8 +340,17 @@ private fun ColumnScope.SessionPage(ui: SwitcherUi, content: SwitcherContent, ac
     Spacer(Modifier.height(s.gap * 0.6f))
     MiniDock(ui, actions)
     Spacer(Modifier.height(s.gap * 0.6f))
-    FlowButton(stringResource(R.string.carlink_home_disconnect), ButtonStyle.GHOST, { actions.showPage(SwitcherPage.CONFIRM_DISCONNECT) },
-        Modifier.fillMaxWidth(), compact = true)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ui.outsideTemp?.let { temp ->
+            Tile(Modifier.weight(1f)) {
+                DockCellBody(R.drawable.carlink_ic_thermostat, stringResource(R.string.carlink_switcher_outside),
+                    temp, false, Modifier.padding(horizontal = 14.dp))
+            }
+        }
+        FlowButton(stringResource(R.string.carlink_home_disconnect), ButtonStyle.GHOST, { actions.showPage(SwitcherPage.CONFIRM_DISCONNECT) },
+            Modifier.weight(1f), compact = true, sidePadding = 12.dp)
+    }
 }
 
 /** "USB cable", "Wi-Fi Direct"…: the running session's own path. */
@@ -347,12 +371,13 @@ private fun phoneSub(phone: PairedPhone, ui: SwitcherUi): String {
     return "$kind · ${stringResource(if (plugged) R.string.carlink_transport_usb_cable else R.string.carlink_transport_wireless)}"
 }
 
-/** Home's dock cells, two by two: Dimmer (its levels inline), Picture size, the stereo's apps, and CarLink. */
+/** Quick sound controls and Home's dock cells. */
 @Composable
 private fun MiniDock(ui: SwitcherUi, actions: SwitcherActions) {
     val s = flowSizes
     val gap = 8.dp
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        SoundRow(ui, actions)
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Tile(Modifier.weight(1f)) {
                 Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
@@ -381,14 +406,100 @@ private fun MiniDock(ui: SwitcherUi, actions: SwitcherActions) {
                     stringResource(R.string.carlink_switcher_open), false, Modifier.padding(horizontal = 14.dp))
             }
         }
-        ui.outsideTemp?.let { temp ->
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                Tile(Modifier.weight(1f)) {
-                    DockCellBody(R.drawable.carlink_ic_thermostat, stringResource(R.string.carlink_switcher_outside),
-                        temp, false, Modifier.padding(horizontal = 14.dp))
-                }
+    }
+}
+
+/** The slider changes the local stream immediately. The separate Sound page saves the music route. */
+@Composable
+private fun SoundRow(ui: SwitcherUi, actions: SwitcherActions) {
+    val s = flowSizes
+    val c = flowColors
+    val volume = ui.volume
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (volume != null) {
+            VolumeBar(volume, actions, Modifier.weight(1f))
+        }
+        Row(
+            Modifier.then(if (volume == null) Modifier.fillMaxWidth() else Modifier)
+                .heightIn(min = s.kvRow * 1.25f).flowFocus(RoundedCornerShape(s.radius))
+                .background(c.hi, RoundedCornerShape(s.radius))
+                .clickable(role = Role.Button) { actions.showPage(SwitcherPage.SOUND) }
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.carlink_settings_group_sound), style = flowText(s.label, FontWeight.Medium), color = c.fg)
+            Icon(painterResource(R.drawable.carlink_ic_chevron_right), null, Modifier.size(s.icon), tint = c.dim)
+        }
+    }
+}
+
+@Composable
+private fun VolumeBar(volume: PanelVolume, actions: SwitcherActions, modifier: Modifier) {
+    val s = flowSizes
+    val c = flowColors
+    val name = stringResource(if (volume.call) R.string.carlink_switcher_call_volume else R.string.carlink_switcher_volume)
+    val value = if (volume.muted) stringResource(R.string.carlink_switcher_muted)
+        else stringResource(R.string.carlink_switcher_volume_percent, volume.percent)
+    val height = s.kvRow * 1.25f
+    Row(modifier.background(c.hi, RoundedCornerShape(s.radius)).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (volume.call) {
+            Box(Modifier.size(height), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.carlink_ic_call), name, Modifier.size(s.icon), tint = c.accText)
+            }
+        } else {
+            val mute = stringResource(if (volume.muted) R.string.carlink_switcher_unmute else R.string.carlink_switcher_mute)
+            Box(Modifier.size(height).flowFocus(CircleShape).clickable(role = Role.Button) { actions.toggleMute(volume) },
+                contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.carlink_ic_volume_up), mute, Modifier.size(s.icon),
+                    tint = if (volume.muted) c.dim else c.accText)
             }
         }
+        // A call starting mid-drag must also end the old gesture.
+        key(volume.call) {
+            Slider(
+                value = (if (volume.muted) volume.min else volume.index).toFloat(),
+                onValueChange = { target ->
+                    val index = target.roundToInt()
+                    if (volume.muted || index != volume.index) actions.setVolume(volume, index)
+                },
+                valueRange = volume.min.toFloat()..volume.max.toFloat(),
+                steps = (volume.max - volume.min - 1).takeIf { it in 1..30 } ?: 0,
+                colors = SliderDefaults.colors(thumbColor = c.acc, activeTrackColor = c.acc, inactiveTrackColor = c.fg.copy(alpha = 0.16f)),
+                modifier = Modifier.weight(1f).height(height).semantics { contentDescription = name; stateDescription = value },
+            )
+        }
+        Text(value, style = flowText(s.label), color = c.fg, textAlign = TextAlign.End, maxLines = 1,
+            modifier = Modifier.widthIn(min = s.kvRow * 1.2f).padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun SoundPage(ui: SwitcherUi, actions: SwitcherActions) {
+    val s = flowSizes
+    val c = flowColors
+    BackHeader(stringResource(R.string.carlink_settings_group_sound)) { actions.showPage(SwitcherPage.MAIN) }
+    val volume = ui.volume
+    if (volume == null) {
+        Text(stringResource(R.string.carlink_switcher_fixed_volume), style = flowText(s.label), color = c.dim)
+    } else {
+        Text(stringResource(if (volume.call) R.string.carlink_switcher_call_volume else R.string.carlink_switcher_volume),
+            style = flowText(s.value), color = c.fg)
+        Spacer(Modifier.height(s.gap * 0.5f))
+        VolumeBar(volume, actions, Modifier.fillMaxWidth())
+    }
+    Spacer(Modifier.height(s.gap))
+    Hairline()
+    Spacer(Modifier.height(s.gap))
+    val route = ui.soundThroughCarBluetooth
+    if (route == null) {
+        Text(stringResource(R.string.carlink_switcher_fixed_route), style = flowText(s.label), color = c.dim)
+    } else {
+        Text(stringResource(R.string.carlink_settings_sound), style = flowText(s.value), color = c.fg)
+        Spacer(Modifier.height(s.gap * 0.5f))
+        FlowSegmented(listOf(false to stringResource(R.string.carlink_settings_sound_carlink),
+            true to stringResource(R.string.carlink_settings_sound_bluetooth_short)), route, actions::setSoundThroughCarBluetooth)
+        Text(stringResource(R.string.carlink_settings_applies_next), style = flowText(s.label), color = c.dim,
+            modifier = Modifier.padding(top = s.gap * 0.5f))
     }
 }
 

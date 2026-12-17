@@ -22,6 +22,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,6 +52,7 @@ import com.carlink.core.connection.aa.AaLiveSize
 import com.carlink.core.connection.aa.AaSessionSettings
 import com.carlink.core.connection.toLinkState
 import com.carlink.core.core.Engine
+import com.carlink.core.core.LinkStage
 import com.carlink.core.detect.PairedPhone
 import com.carlink.core.detect.PhonesRepository
 import com.carlink.core.settings.InterfaceSize
@@ -64,6 +66,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
@@ -400,6 +403,8 @@ object SwitcherController {
             sizeRange = if (engine == Engine.CARPLAY) CarPlaySettingsPolicy.CUSTOM_PERCENT_RANGE else AaSessionSettings.CUSTOM_PERCENT_RANGE,
             sizePending = sizePending,
             dimmer = ScreenDimmer.level,
+            volume = PanelAudio.read(app),
+            soundThroughCarBluetooth = settings.soundThroughCarBluetooth.takeUnless { PanelAudio.routeIsFixed(engine, app) },
             wheel = wheel,
             outsideTemp = outsideTemp,
         )
@@ -420,6 +425,16 @@ object SwitcherController {
             Themed {
                 val shown = panelUi ?: return@Themed
                 val screen = screenGeometry ?: return@Themed
+                // Follow hardware keys and calls only while the volume control is on screen.
+                if (shown.volume != null && shown.link.stage == LinkStage.CONNECTED &&
+                    (shown.page == SwitcherPage.MAIN || shown.page == SwitcherPage.SOUND)) {
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            delay(1_000)
+                            panelUi = panelUi?.copy(volume = PanelAudio.read(app))
+                        }
+                    }
+                }
                 SwitcherOverlay(shown, panelActions, anchor, screen.button, screen.insets, onOutside = { closePanel() })
             }
         }
@@ -462,7 +477,14 @@ object SwitcherController {
         // A confirmation about a session that stopped running no longer applies.
         val page = if (link.stage != ui.link.stage && ui.page != SwitcherPage.SIZE) SwitcherPage.MAIN else ui.page
         val active = session as? SessionState.Active
-        panelUi = ui.copy(link = link, page = page,
+        // A new phone can switch engines while the panel is open. Its audio route may be fixed.
+        val changed = link.stage == LinkStage.CONNECTED && (link.engine != ui.link.engine || link.stage != ui.link.stage)
+        val engine = link.engine
+        val route = if (changed && engine != null) {
+            UnifiedSettingsStore(app).load().soundThroughCarBluetooth.takeUnless { PanelAudio.routeIsFixed(engine, app) }
+        } else ui.soundThroughCarBluetooth
+        panelUi = ui.copy(link = link, page = page, soundThroughCarBluetooth = route,
+            volume = if (changed) PanelAudio.read(app) else ui.volume,
             connectedSince = active?.connectedAt?.let { it + SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() },
             reconnecting = active != null && active.phase != SessionState.Phase.Connected && active.request == connectedRequest,
             otherPhones = candidates(), usbKinds = com.carlink.app.ui.premium.usbPhoneKinds(app), sizePending = sizePending)
@@ -521,6 +543,21 @@ object SwitcherController {
                 panel?.restack()
             }
             panelUi = panelUi?.copy(dimmer = ScreenDimmer.level)
+        }
+
+        override fun setVolume(shown: PanelVolume, index: Int) {
+            panelUi = panelUi?.copy(volume = PanelAudio.set(app, shown, index))
+        }
+
+        override fun toggleMute(shown: PanelVolume) {
+            panelUi = panelUi?.copy(volume = PanelAudio.toggleMute(app, shown))
+        }
+
+        override fun setSoundThroughCarBluetooth(on: Boolean) {
+            val ui = panelUi ?: return
+            if (ui.soundThroughCarBluetooth == null || ui.soundThroughCarBluetooth == on) return
+            PanelAudio.saveRoute(app, on)
+            panelUi = ui.copy(soundThroughCarBluetooth = on)
         }
 
         override fun setInterfaceSize(size: InterfaceSize) {
