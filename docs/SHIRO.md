@@ -45,24 +45,52 @@ is public. Anyone can read a published issue and see the GitHub account that pos
 
 ### Optional automatic reports
 
-Automatic reports start **off**. On a signed Shiro release, the fork owner can set
-them up once per stereo. Use only a stereo and keyboard you trust.
+Automatic reports start **off**. On signed Shiro releases from 1.0.21, the fork
+owner can set them up with a phone. Park first. Both devices need internet access
+during setup. They can use separate networks.
 
-1. Open **Diagnostics → Automatic reports → Set up reporting**. Scan the code or
-   [create a fine-grained token on GitHub](https://github.com/settings/personal-access-tokens/new?name=CarLink+Shiro+reports&target_name=KhrisnaIndrawan&issues=write).
-2. Choose the owner **KhrisnaIndrawan**, **Only select repositories** and
-   **CarLink-Shiro**. Give **Issues** [read and write access](https://docs.github.com/en/rest/issues/issues#create-an-issue).
-   Leave other permissions at their defaults. Pick an expiry. Anyone with the
-   token can act on issues with your permissions. Never put it in an issue or chat.
-3. Tap **Enter token**, enter it privately on the stereo, then **Enable public reports**.
-   Shiro checks GitHub access without creating a test issue. GitHub confirms write
-   permission on the first post. Shiro encrypts the token with Android Keystore and
-   sends it only to `api.github.com`. Setup fails if secure storage is unavailable.
-4. Check **Automatic reports** for pending events, errors and the last posted issue.
-   If the token expires or access is denied, reporting turns off and clears unsent
-   events. Repeat setup with a new token. **Turn off and clear queue** removes the
-   local credential and unsent events. An upload that already reached GitHub may
-   finish. Existing public issues remain. [Revoke unused tokens on GitHub](https://github.com/settings/personal-access-tokens).
+1. Open **Diagnostics → Automatic reports → Set up reporting → Sign in with phone**.
+2. Scan the QR code with your phone or open [github.com/login/device](https://github.com/login/device).
+   Sign in as **KhrisnaIndrawan**. Enter the short code shown on your own stereo
+   **on the phone** and approve **CarLink Shiro Reports**. Keep Shiro open. The QR
+   code contains only GitHub’s sign-in address. Keep the code private.
+3. On Shiro, review the public posting notice and tap **Enable public reports**.
+   Setup checks the owner, the installation, Issues write permission and the
+   selected repository without posting a test issue. Check for **On**.
+4. Open **Automatic reports** to see pending events, errors and the last posted issue.
+   See [Shiro Issues](https://github.com/KhrisnaIndrawan/CarLink-Shiro/issues) on any device.
+
+The private **CarLink Shiro Reports** GitHub App is installed only on this fork, with
+**Issues** read and write and **Metadata** read-only. The APK includes public
+identifiers. Shiro uses [GitHub device sign-in](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
+and stores the access and refresh tokens encrypted using Android Keystore on the
+stereo. Shiro [renews access](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
+when a report is due. A long period without a report, revoked access or loss of
+the local key can require another sign-in. If a code expires, tap **Get a new code**.
+If the car hotspot has no internet, use another internet connection for setup.
+
+**Turn off and clear queue** removes local credentials and unsent events. An upload
+that already reached GitHub may finish. Existing public issues remain. For a lost
+stereo, revoke **CarLink Shiro Reports** under [Authorized GitHub Apps](https://github.com/settings/apps/authorizations).
+Revocation affects other stereos using the same authorization. You can also revoke
+a sign-in there if you canceled after approving it on your phone.
+
+#### Existing fine-grained tokens
+
+Updating from 1.0.20 keeps existing automatic reporting credentials. To switch to
+phone sign-in, let the queue empty, turn reporting off, and set it up again.
+[Revoke the unused token](https://github.com/settings/personal-access-tokens).
+
+For the fallback, [create a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=CarLink+Shiro+reports&target_name=KhrisnaIndrawan&issues=write)
+as **KhrisnaIndrawan**, select only **CarLink-Shiro**, and grant **Issues**
+[read and write](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+Set an expiry and keep all other permissions at their defaults. Under **Set up reporting**,
+choose **Use a token instead**. Tap **Choose file** for a small UTF-8 text file
+containing only the token (up to 512 bytes), **Paste** for the stereo clipboard,
+or enter it and tap **Continue**. Confirm with **Enable public reports**. Shiro
+checks basic access. GitHub confirms the token’s write access on the first post.
+Only use a trusted device and storage. Delete the plaintext file and clear the
+clipboard after setup. Never share tokens in chat or in an issue.
 
 ### What gets sent
 

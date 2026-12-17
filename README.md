@@ -2,7 +2,8 @@
 > [**Download the latest Shiro release**](https://github.com/KhrisnaIndrawan/CarLink-Shiro/releases/latest).
 > Install over Shiro 1.0.18 once. From 1.0.19, use **Settings → About → Check for updates**.
 > Read public [Shiro issues](https://github.com/KhrisnaIndrawan/CarLink-Shiro/issues) from any device.
-> From 1.0.20, [review a report or opt into automatic failure summaries](docs/SHIRO.md#remote-diagnostics).
+> [Review a report or opt into automatic failure summaries](docs/SHIRO.md#remote-diagnostics).
+> From 1.0.21, sign in on your phone under **Diagnostics → Automatic reports → Set up reporting**.
 > The [Shiro guide](docs/SHIRO.md) also covers builds, publishing and upstream merges.
 > The rest of this README describes the original project and links to its downloads.
 

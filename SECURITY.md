@@ -36,9 +36,13 @@ release.
   phone and device details and a log excerpt. Opening the form shares them with GitHub.
   Check for private information before opening the link and again before submitting.
   Keep the full connection log private.
-- **Automatic reports require explicit setup.** Shiro can publish limited connection
-  summaries as the owner of a fine-grained token. Use only Issues read and write access
-  on CarLink-Shiro. The device stores the token encrypted with Android Keystore.
-  Revoke the token on GitHub if the stereo is lost or the token may have leaked.
+- **Automatic reports require explicit setup.** Shiro posts limited public summaries
+  as the GitHub user. Approve **CarLink Shiro Reports** only for a code displayed
+  on your own trusted stereo. The private GitHub App needs Issues read and write
+  and Metadata read-only on CarLink-Shiro. The stereo encrypts credentials with
+  Android Keystore. The sign-in QR contains only GitHub’s device activation URL.
+  If the stereo is lost, revoke the [GitHub App authorization](https://github.com/settings/apps/authorizations)
+  or the [fine-grained token](https://github.com/settings/personal-access-tokens)
+  used for the fallback. Remove any plaintext token file or clipboard copy after use.
   See [remote diagnostics](docs/SHIRO.md#remote-diagnostics) for the fields, controls
   and limitations.

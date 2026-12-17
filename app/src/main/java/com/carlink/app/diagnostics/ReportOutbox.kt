@@ -83,6 +83,16 @@ internal class ReportOutbox(private val prefs: SharedPreferences) {
     @Synchronized fun isCurrent(delivery: Delivery): Boolean =
         prefs.getString(CREDENTIAL, null) == delivery.credential && batch(SENDING)?.receipt == delivery.batch.receipt
 
+    /** Refresh tokens are single use. Persist the replacement even if Android stopped this job. */
+    @Synchronized fun rotate(delivery: Delivery, encrypted: String?): Delivery? {
+        if (!isCurrent(delivery)) return null
+        if (encrypted == null || !prefs.edit().putString(CREDENTIAL, encrypted).commit()) {
+            disable(ReportProblem.STORAGE)
+            return null
+        }
+        return Delivery(encrypted, delivery.batch, delivery.retry)
+    }
+
     @Synchronized fun finish(delivery: Delivery, result: ShiroIssues.Result?, now: Long): Boolean {
         if (!isCurrent(delivery)) return false
         when (result) {

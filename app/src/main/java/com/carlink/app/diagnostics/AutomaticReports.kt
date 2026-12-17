@@ -36,10 +36,10 @@ internal class AutomaticReports private constructor(private val app: Context) {
     private var observation: Job? = null
 
     /** Only an explicit tap on Enable may enroll this head unit. No issue is posted during setup. */
-    suspend fun enable(token: String): ReportProblem? = enrollment.withLock {
+    suspend fun enable(credential: ReportCredential): ReportProblem? = enrollment.withLock {
         if (status.value.enabled) return@withLock null
         val issues = ShiroIssues()
-        when (withContext(Dispatchers.IO) { issues.check(token) }) {
+        when (withContext(Dispatchers.IO) { issues.check(credential.token) }) {
             ShiroIssues.Result.Ready -> Unit
             ShiroIssues.Result.NoAccess -> return@withLock ReportProblem.ACCESS
             ShiroIssues.Result.Retry -> return@withLock ReportProblem.RETRY
@@ -48,7 +48,8 @@ internal class AutomaticReports private constructor(private val app: Context) {
         val encrypted = withContext(keyIo) {
             // A previous installation or a Keystore failure may have left an unusable key.
             ReportKey.forget()
-            ReportKey.seal(token)?.takeIf { ReportKey.open(it) == token }
+            val encoded = credential.encode()
+            ReportKey.seal(encoded)?.takeIf { ReportKey.open(it) == encoded }
         } ?: return@withLock ReportProblem.STORAGE
         outbox.enable(encrypted)
         observe()
@@ -101,13 +102,7 @@ internal class AutomaticReports private constructor(private val app: Context) {
 
     suspend fun deliver(): Boolean = withContext(Dispatchers.IO) {
         uploads.withLock {
-            val delivery = outbox.take(System.currentTimeMillis()) ?: return@withLock false
-            val token = ReportKey.open(delivery.credential)
-            if (!isActive || !outbox.isCurrent(delivery)) return@withLock false
-            val result = token?.let {
-                ShiroIssues().send(it, delivery.batch, delivery.retry) { isActive && outbox.isCurrent(delivery) }
-            }
-            outbox.finish(delivery, result, System.currentTimeMillis())
+            ReportUpload(outbox).deliver { isActive }
         }
     }
 

@@ -5,12 +5,10 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 
-/** Credentials go only to api.github.com, never to the browser, QR code or APK updater. */
-internal class ShiroIssues(private val transport: Transport = Https()) {
-    data class Response(val status: Int, val body: String, val limited: Boolean = false)
+/** Bearer credentials go only to api.github.com, never to the browser, QR code or APK updater. */
+internal class ShiroIssues(private val transport: Transport = GitHubHttp) {
+    class Response(val status: Int, val body: String, val limited: Boolean = false)
     fun interface Transport {
         fun request(url: String, token: String, post: String?): Response
     }
@@ -25,7 +23,10 @@ internal class ShiroIssues(private val transport: Transport = Https()) {
 
     /** The repository read checks authentication without creating a public test post. */
     fun check(token: String): Result {
-        if (!validFormat(token)) return Result.NoAccess
+        if (ReportCredential.isUserToken(token)) {
+            val access = checkInstallation(token)
+            if (access != Result.Ready) return access
+        } else if (!validFormat(token)) return Result.NoAccess
         return request(API, token) { response ->
             val repo = JSONObject(response.body)
             if (response.status == 200 && repo.optString("full_name") == ReleaseRepo.SHIRO.ownerRepo &&
@@ -33,8 +34,37 @@ internal class ShiroIssues(private val transport: Transport = Https()) {
         }
     }
 
+    // A public repository can be read even if the app was never installed there.
+    private fun checkInstallation(token: String): Result {
+        val user = request(USER, token) {
+            if (JSONObject(it.body).optLong("id") == OWNER_ID) Result.Ready else Result.NoAccess
+        }
+        if (user != Result.Ready) return user
+        var id = 0L
+        val access = request("$USER/installations", token) { response ->
+            val installations = JSONObject(response.body).getJSONArray("installations")
+            for (i in 0 until installations.length()) {
+                val app = installations.getJSONObject(i)
+                if (app.optLong("target_id") == OWNER_ID && app.optLong("app_id") == APP_ID && app.isNull("suspended_at") &&
+                    app.optString("repository_selection") == "selected" &&
+                    app.optJSONObject("permissions")?.optString("issues") == "write") {
+                    id = app.optLong("id")
+                    break
+                }
+            }
+            if (id > 0L) Result.Ready else Result.NoAccess
+        }
+        if (access != Result.Ready) return access
+        return request("$USER/installations/$id/repositories", token) { response ->
+            val repos = JSONObject(response.body)
+            val repo = repos.optJSONArray("repositories")?.optJSONObject(0)
+            if (repos.optInt("total_count") == 1 && repo?.optLong("id") == REPOSITORY_ID &&
+                repo.optString("full_name") == ReleaseRepo.SHIRO.ownerRepo) Result.Ready else Result.NoAccess
+        }
+    }
+
     fun send(token: String, batch: FailureBatch, retry: Boolean, allowed: () -> Boolean = { true }): Result {
-        if (!validFormat(token)) return Result.NoAccess
+        if (!validFormat(token) && !ReportCredential.isUserToken(token)) return Result.NoAccess
         if (!allowed()) return Result.Retry
         // A timeout may have happened after GitHub saved the issue. Check before posting again.
         if (retry) {
@@ -80,47 +110,11 @@ internal class ShiroIssues(private val transport: Transport = Https()) {
         Result.Retry
     }
 
-    private class Https : Transport {
-        override fun request(url: String, token: String, post: String?): Response {
-            val connection = URL(url).openConnection() as HttpsURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.useCaches = false
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 15_000
-                connection.setRequestProperty("Accept", ReleaseRepo.ACCEPT)
-                connection.setRequestProperty("User-Agent", "CarLink-Shiro-Diagnostics")
-                connection.setRequestProperty("Authorization", "Bearer $token")
-                if (post != null) {
-                    val bytes = post.toByteArray(Charsets.UTF_8)
-                    connection.requestMethod = "POST"
-                    connection.doOutput = true
-                    connection.setFixedLengthStreamingMode(bytes.size)
-                    connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    connection.outputStream.use { it.write(bytes) }
-                }
-                val code = connection.responseCode
-                val limited = code == 403 && (connection.getHeaderField("X-RateLimit-Remaining") == "0" ||
-                    connection.getHeaderField("Retry-After") != null)
-                if (code !in 200..299) return Response(code, "", limited)
-                val text = StringBuilder()
-                connection.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
-                    val buf = CharArray(8192)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        if (text.length + n > 2_500_000) throw IOException("Issue response too large")
-                        text.append(buf, 0, n)
-                    }
-                }
-                return Response(code, text.toString())
-            } finally {
-                connection.disconnect()
-            }
-        }
-    }
-
     companion object {
+        const val REPOSITORY_ID = 1500180417L
+        private const val APP_ID = 6263121L
+        private const val OWNER_ID = 17492185L
+        private const val USER = "https://api.github.com/user"
         private val API = "https://api.github.com/repos/${ReleaseRepo.SHIRO.ownerRepo}"
         private val FINE_GRAINED = Regex("github_pat_[a-zA-Z0-9_]{20,220}")
         fun validFormat(token: String): Boolean = FINE_GRAINED.matches(token)
