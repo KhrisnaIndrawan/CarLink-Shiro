@@ -20,6 +20,27 @@ class LegacyHotspotRadioTest {
         for ((m,e) in listOf(0 to 0, -1 to 0, 5180 to -1, Int.MAX_VALUE to 9, 574500001 to 1, 5180 to 10))
             assertNull(LegacyHotspotRadio.decodeFrequency(m,e,null))
     }
+    // CarLink: exercise the same WEXT response shape as Pie, including a missing JNI library.
+    @Test fun readsOnlyTheExactP2pGroupInterface() {
+        for (iface in listOf("p2p0", "p2p-1", "p2p-wlan0-0", "p2p-p2p0-2")) {
+            assertEquals(5200, LegacyHotspotRadio.readP2p(iface) {
+                assertEquals(iface, it)
+                intArrayOf(0, 5200, 6)
+            })
+        }
+        for (iface in listOf(null, "", "wlan0", "ap0", "p2p-dev-wlan0", "p2p0:1", "p2p-123456789012")) {
+            assertNull(LegacyHotspotRadio.readP2p(iface) { error("must not query $iface") })
+        }
+    }
+
+    @Test fun missingOrAmbiguousP2pReadingsStayUnknown() {
+        for (raw in listOf(intArrayOf(), intArrayOf(13, 5180, 6), intArrayOf(0, 36, 0),
+            intArrayOf(0, 5181, 6), intArrayOf(0, 5210, 6), intArrayOf(0, 5775, 6))) {
+            assertNull(LegacyHotspotRadio.readP2p("p2p0") { raw })
+        }
+        assertNull(LegacyHotspotRadio.readP2p("p2p0") { throw UnsatisfiedLinkError() })
+    }
+
     @Test fun channelChangesAndMissingReadsRestartSettling() {
         val tracker = LegacyHotspotRadio.Settled()
         assertNull(tracker.observe(5180, 0))

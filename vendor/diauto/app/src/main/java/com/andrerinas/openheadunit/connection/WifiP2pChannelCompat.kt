@@ -1,8 +1,11 @@
 package com.andrerinas.openheadunit.connection
 
 import android.net.wifi.p2p.WifiP2pManager
+import android.os.Handler
+import android.os.Looper
 import com.andrerinas.openheadunit.aap.P2pOperatingChannelPolicy
-import com.andrerinas.openheadunit.utils.AppLog
+import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Reaches `WifiP2pManager.setWifiP2pChannels`, which is hidden on every API level but is the only way
@@ -21,60 +24,62 @@ object WifiP2pChannelCompat {
 
     private const val METHOD = "setWifiP2pChannels"
 
-    /**
-     * Requests [operatingChannel], leaving the listen channel untouched.
-     *
-     * @param onResult invoked exactly once, with the platform's own verdict where there is one and
-     *   with the reflection's where there is not. [onResult] is what continues group creation, so it
-     *   must run on every path - including the one where the method does not exist.
-     */
+    // CarLink: a filtered Pie method or an unanswered command must never strand a start.
+    enum class Outcome { APPLIED, REFUSED, UNKNOWN }
+
+    private fun method(manager: WifiP2pManager) = try {
+        manager.javaClass.getMethod(
+            METHOD, WifiP2pManager.Channel::class.java, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, WifiP2pManager.ActionListener::class.java,
+        )
+    } catch (_: NoSuchMethodException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    fun available(manager: WifiP2pManager): Boolean = method(manager) != null
+
+    /** Request only the operating channel. On UNKNOWN a pin might exist and must be cleared. */
     fun setOperatingChannel(
         manager: WifiP2pManager,
         channel: WifiP2pManager.Channel,
         operatingChannel: Int,
-        onResult: (applied: Boolean, detail: String) -> Unit,
+        onResult: (Outcome, String) -> Unit,
     ) {
         if (!P2pOperatingChannelPolicy.isRequestable(operatingChannel)) {
-            onResult(false, "channel $operatingChannel is outside what the platform accepts")
+            onResult(Outcome.REFUSED, "channel outside platform range")
             return
         }
+        val setter = method(manager)
+        if (setter == null) {
+            onResult(Outcome.REFUSED, "no accessible $METHOD")
+            return
+        }
+        val main = Handler(Looper.getMainLooper())
+        val answered = AtomicBoolean(false)
+        val timeout = Runnable {
+            if (answered.compareAndSet(false, true)) onResult(Outcome.UNKNOWN, "callback timeout")
+        }
+        fun finish(outcome: Outcome, detail: String) {
+            if (!answered.compareAndSet(false, true)) return
+            main.removeCallbacks(timeout)
+            onResult(outcome, detail)
+        }
+        val listener = object : WifiP2pManager.ActionListener {
+            override fun onSuccess() = finish(Outcome.APPLIED, "accepted")
+            override fun onFailure(reason: Int) = finish(Outcome.REFUSED, "refused (reason=$reason)")
+        }
+        main.postDelayed(timeout, 2_000L)
         try {
-            val method = manager.javaClass.getMethod(
-                METHOD,
-                WifiP2pManager.Channel::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                WifiP2pManager.ActionListener::class.java,
-            )
-            var answered = false
-            val listener = object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    if (answered) return
-                    answered = true
-                    onResult(true, "accepted")
-                }
-
-                override fun onFailure(reason: Int) {
-                    if (answered) return
-                    answered = true
-                    onResult(false, "refused (reason=$reason)")
-                }
-            }
-            method.invoke(
-                manager,
-                channel,
-                P2pOperatingChannelPolicy.LISTEN_CHANNEL_UNCHANGED,
-                operatingChannel,
-                listener,
-            )
-        } catch (e: NoSuchMethodException) {
-            onResult(false, "this platform has no $METHOD")
-        } catch (e: Throwable) {
-            // A SecurityException belongs here too: the manager-level call asks only for
-            // CHANGE_WIFI_STATE, but the service side is free to want more, and a unit that says no
-            // should still get a group.
-            AppLog.d("WifiP2pChannelCompat: $METHOD threw: ${e.message}")
-            onResult(false, "${e.javaClass.simpleName}: ${e.message}")
+            setter.invoke(manager, channel, P2pOperatingChannelPolicy.LISTEN_CHANNEL_UNCHANGED,
+                operatingChannel, listener)
+        } catch (failure: InvocationTargetException) {
+            finish(Outcome.UNKNOWN, failure.cause?.javaClass?.simpleName ?: "invocation failed")
+        } catch (_: IllegalAccessException) {
+            finish(Outcome.REFUSED, "method unavailable")
+        } catch (_: SecurityException) {
+            finish(Outcome.REFUSED, "permission refused")
         }
     }
 
@@ -93,6 +98,5 @@ object WifiP2pChannelCompat {
         manager,
         channel,
         P2pOperatingChannelPolicy.CHANNEL_UNRESTRICTED,
-        onResult,
-    )
+    ) { outcome, detail -> onResult(outcome == Outcome.APPLIED, detail) }
 }

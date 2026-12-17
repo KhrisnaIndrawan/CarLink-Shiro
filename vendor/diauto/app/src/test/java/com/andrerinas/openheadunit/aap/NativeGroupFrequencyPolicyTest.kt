@@ -19,6 +19,19 @@ class NativeGroupFrequencyPolicyTest {
         assertEquals(0, NativeGroupFrequencyPolicy.preferredFrequency(5200, true, false, 0, 1))
     }
 
+    // CarLink: the Android 9 path takes an operating channel, never MHz or the listen channel.
+    @Test fun pieTranslatesOnlyEligibleStationFrequenciesAndPreservesOverrides() {
+        for (channel in listOf(36, 40, 44, 48, 149, 153, 157, 161, 165)) {
+            val frequency = P2pOperatingChannelPolicy.frequencyMhzFor(channel)
+            assertEquals(channel, NativeGroupFrequencyPolicy.pieStationChannel(28, frequency, false))
+            assertEquals(0, NativeGroupFrequencyPolicy.pieStationChannel(28, frequency, true))
+            for (sdk in listOf(27, 29, 35))
+                assertEquals(0, NativeGroupFrequencyPolicy.pieStationChannel(sdk, frequency, false))
+        }
+        for (frequency in listOf(0, 2412, 5181, 5260, 5500, 5955))
+            assertEquals(0, NativeGroupFrequencyPolicy.pieStationChannel(28, frequency, false))
+    }
+
     // CarLink: upstream PR #120. Only the initial bring-up, before a phone starts joining.
     private fun retune(
         live: Int, preferred: Int = 5200, band: Boolean = true, client: Boolean = false, busy: Boolean = false,

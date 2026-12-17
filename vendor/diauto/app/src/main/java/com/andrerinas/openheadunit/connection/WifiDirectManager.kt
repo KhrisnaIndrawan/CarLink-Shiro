@@ -35,7 +35,14 @@ import java.net.Socket
 
 
 
-class WifiDirectManager(private val context: Context) : WifiP2pManager.ConnectionInfoListener, WifiP2pManager.GroupInfoListener {
+class WifiDirectManager internal constructor(
+    private val context: Context,
+    private val readPieFrequency: (String?, (Int) -> Unit) -> Unit,
+) : WifiP2pManager.ConnectionInfoListener, WifiP2pManager.GroupInfoListener {
+    // CarLink: a per-group query on Pie must not wait for a driver on the UI thread.
+    constructor(context: Context) : this(context, { iface, deliver ->
+        Thread({ deliver(LegacyHotspotRadio.readP2p(iface) ?: 0) }, "CarLink-Pie-P2P").start()
+    })
 
     private companion object {
         // CarLink: see cancelStuckCreate. The stamp is process-wide: the platform's window outlives a manager.
@@ -148,6 +155,9 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
     /** One clear-and-retry per bring-up, so a unit that cannot host 5 GHz still gets a group. */
     private var legacyChannelFallbackUsed = false
 
+    // CarLink: don't move another kept group to a channel this driver just refused.
+    private var pieStationPinUnavailable = false
+
     /**
      * Bumped by [stop]. Every P2P callback that continues into another framework call captures this
      * first and gives up if it has moved, because [stop] can cancel posted runnables but nothing can
@@ -188,8 +198,8 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         return true
     }
 
-    /** Says the frequency is unreadable once per group, not once per group-info callback. */
-    private var lastFrequencyUnreadableSsid: String? = null
+    /** CarLink: request one diagnostic read per new Pie group. */
+    private var lastPieRadioSsid: String? = null
 
     /**
      * SSID of the last group reported as being on a channel most phones cannot join, so the several
@@ -679,23 +689,15 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 lastKnownBssid = bssid
             }
 
-            // Below API 29 there is nothing to read. WifiP2pGroup gained getFrequency() in Q, and
-            // before that it carries no frequency at all - the supplicant callback is handed one and
-            // discards it, so there is no field for reflection to find and the old attempt to guess
-            // at "frequency"/"mFrequency" could only ever return 0. Reported once per group rather
-            // than left as a bare 0, because every band decision downstream reads as "unknown" here
-            // and a reader needs to know that is the platform's limit and not this unit's fault.
-            var frequency = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                frequency = WifiDirectCompat.getGroupFrequency(group)
-            } else if (ssid != lastFrequencyUnreadableSsid) {
-                lastFrequencyUnreadableSsid = ssid
-                AppLog.i(
-                    "WifiDirectManager: this Android (API ${Build.VERSION.SDK_INT}) does not report a " +
-                        "P2P group's frequency - WifiP2pGroup only carries it from API 29 - so the band " +
-                        "below is unknown rather than missing. Read it from the phone's WiFi details, or " +
-                        "from wpa_supplicant's own \"P2P: Set GO freq\" line."
-                )
+            // CarLink: the framework only has a frequency from Q. On Pie read a new
+            // group once for diagnostics, without delaying credentials or tuning a live group.
+            val frequency = WifiDirectCompat.getGroupFrequency(group)
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P && isOwner && isNativeAaMode() &&
+                ssid != lastPieRadioSsid) {
+                lastPieRadioSsid = ssid
+                readPieGroup(group) { actual ->
+                    AppLog.i("WifiDirectManager: Pie group actualMHz=${actual.takeIf { it > 0 } ?: "unavailable"}")
+                }
             }
 
             val band = if (frequency > 4000) "5GHz" else if (frequency > 0) "2.4GHz" else "unknown"
@@ -1321,7 +1323,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         legacyChannelFallbackUsed = false
         lastUnfriendlyChannelSsid = null
         lastCoexistenceSsid = null
-        lastFrequencyUnreadableSsid = null
+        lastPieRadioSsid = null
         nativeJoinWatchdogSsid = null
         nativeRecreateCount = 0
         cancelNativeJoinWatchdog()
@@ -1332,8 +1334,9 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         if (App.provide(context).settings.wifiDirectStableIdentity) {
             val kept = chooseNativeGroupIdentity()
             val gen = generation
-            mgr.requestGroupInfo(ch) { group ->
-                if (supersededByStop(gen, "the adopt-or-create decision")) return@requestGroupInfo
+            // CarLink: recheck ownership and clients after measuring an idle Pie group.
+            fun adoptOrCreate(group: WifiP2pGroup?, measured: Int = 0) {
+                if (supersededByStop(gen, "the adopt-or-create decision")) return
                 if (group != null && P2pGroupIdentityPolicy.readsExistingGroup(
                         Build.VERSION.SDK_INT, group.isGroupOwner, group.networkName, kept.networkName,
                         group.passphrase, kept.passphrase,
@@ -1341,9 +1344,9 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                     )
                 ) {
                     // CarLink: upstream PR #120. Only the initial adoption can change channels.
-                    if (shouldRetuneKeptGroup(group)) {
+                    if (shouldRetuneKeptGroup(group, measured)) {
                         recreateNativeGroup(forceStandard = false, checkedGroup = group)
-                        return@requestGroupInfo
+                        return
                     }
                     AppLog.i("WifiDirectManager: a group named ${group.networkName} is already up from before this bring-up; reading it instead of tearing it down.")
                     sessionOwnership.expect(group.networkName)
@@ -1355,6 +1358,24 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                     mgr.requestGroupInfo(ch, this@WifiDirectManager)
                 } else {
                     recreateNativeGroup(forceStandard = false)
+                }
+            }
+            mgr.requestGroupInfo(ch) { group ->
+                if (supersededByStop(gen, "kept group query")) return@requestGroupInfo
+                if (Build.VERSION.SDK_INT != Build.VERSION_CODES.P || group == null ||
+                    !sessionOwnership.owns(group.isGroupOwner, group.networkName) ||
+                    hasGroupClient(group) || nativeSessionBusy() ||
+                    pieStationChannel(App.provide(context).settings, 0) == 0 ||
+                    !WifiP2pChannelCompat.available(mgr)) {
+                    adoptOrCreate(group)
+                } else {
+                    readPieGroup(group) { actual ->
+                        mgr.requestGroupInfo(ch) { current ->
+                            val same = current != null && current.networkName == group.networkName &&
+                                current.`interface` == group.`interface` && current.passphrase == group.passphrase
+                            adoptOrCreate(current, if (same) actual else 0)
+                        }
+                    }
                 }
             }
         } else {
@@ -1380,19 +1401,53 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         }
     }
 
+    // CarLink: reading a vendor driver must not block the callback looper. A slow or
+    // unavailable reader keeps the group. A result from a previous group is discarded.
+    private fun readPieGroup(group: WifiP2pGroup, result: (Int) -> Unit) {
+        val iface = group.`interface`
+        val gen = generation
+        val epoch = credentialsEpoch
+        var delivered = false
+        fun finish(value: Int) {
+            if (delivered || !sessionOwnership.current(gen) || epoch != credentialsEpoch) return
+            delivered = true
+            result(value)
+        }
+        val timeout = Runnable { finish(0) }
+        handler.postDelayed(timeout, 500L)
+        readPieFrequency(iface) { measured ->
+            handler.post {
+                handler.removeCallbacks(timeout)
+                finish(measured)
+            }
+        }
+    }
+
+    private fun pieStationChannel(settings: Settings, retryCount: Int): Int {
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.P || pieStationPinUnavailable) return 0
+        val preferred = preferredStationFrequency(settings.debugForceP2pBand24, retryCount, checkRadio = true)
+        return NativeGroupFrequencyPolicy.pieStationChannel(Build.VERSION.SDK_INT, preferred, settings.p2pLegacyFiveGhz)
+    }
+
+    private fun hasGroupClient(group: WifiP2pGroup) = isClientConnected || group.clientList?.isEmpty() != true
+    private fun nativeSessionBusy() = isNativeSessionConnected?.invoke() != false || isNativeHandshakeInFlight?.invoke() != false
+
     // CarLink: upstream PR #120. Only switch an idle group we own and can actually recreate.
-    private fun shouldRetuneKeptGroup(group: WifiP2pGroup): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sessionOwnership.owns(group.isGroupOwner, group.networkName)) return false
+    private fun shouldRetuneKeptGroup(group: WifiP2pGroup, measured: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !sessionOwnership.owns(group.isGroupOwner, group.networkName)) return false
         val settings = App.provide(context).settings
         val force24 = settings.debugForceP2pBand24
-        val canRequestBand = !force24 && bandRequestRejected == null &&
-            !NativeGroupBandPolicy.skipsBandedRequest(force24, settings.wifiDirectBandedRefusedOn, Build.FINGERPRINT ?: "")
-        val live = WifiDirectCompat.getGroupFrequency(group)
-        val preferred = if (canRequestBand) preferredStationFrequency(force24, retryCount = 0, checkRadio = true) else 0
+        val pie = Build.VERSION.SDK_INT == Build.VERSION_CODES.P
+        val live = if (pie) measured else WifiDirectCompat.getGroupFrequency(group)
+        val preferred = if (pie) {
+            P2pOperatingChannelPolicy.frequencyMhzFor(pieStationChannel(settings, 0))
+        } else if (!force24 && bandRequestRejected == null &&
+            !NativeGroupBandPolicy.skipsBandedRequest(force24, settings.wifiDirectBandedRefusedOn, Build.FINGERPRINT ?: "")) {
+            preferredStationFrequency(force24, retryCount = 0, checkRadio = true)
+        } else 0
         val retune = NativeGroupFrequencyPolicy.shouldRetuneKeptGroup(
-            live, preferred, canRequestBand,
-            hasClient = isClientConnected || group.clientList?.isEmpty() != true,
-            sessionBusy = isNativeSessionConnected?.invoke() != false || isNativeHandshakeInFlight?.invoke() != false,
+            live, preferred, canRequestBand = preferred != 0,
+            hasClient = hasGroupClient(group), sessionBusy = nativeSessionBusy(),
         )
         if (retune) AppLog.i("WifiDirectManager: idle kept group on $live MHz, requesting station channel $preferred MHz.")
         return retune
@@ -1424,7 +1479,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         nativeJoinWatchdogSsid = null
         lastUnfriendlyChannelSsid = null
         lastCoexistenceSsid = null
-        lastFrequencyUnreadableSsid = null
+        lastPieRadioSsid = null
         lastNativeGroupStatusMessage = null
     }
 
@@ -1561,13 +1616,15 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         // Below Q there is no band request, so the driver picks the channel unless it is given a
         // frequency list. This has to happen before createGroup: the platform only accepts a channel
         // change while no group exists, and drops it silently afterwards.
-        val operatingChannel = P2pOperatingChannelPolicy.operatingChannel(
+        // CarLink: prefer a connected station on Pie for the first native request only.
+        val stationChannel = pieStationChannel(appSettings, retryCount)
+        val operatingChannel = if (stationChannel != 0) stationChannel else P2pOperatingChannelPolicy.operatingChannel(
             sdkInt = Build.VERSION.SDK_INT,
             requestFiveGhz = appSettings.p2pLegacyFiveGhz && !force24,
             useUpperBand = appSettings.p2pLegacyFiveGhzUpperBand,
         )
         if (operatingChannel == P2pOperatingChannelPolicy.CHANNEL_UNRESTRICTED) {
-            AppLog.i("WifiDirectManager: 5GHz P2P group request requires Android 10+. Using standard createGroup.")
+            AppLog.i("WifiDirectManager: letting the driver choose the P2P channel.")
             standardCreateGroup(mgr, ch, 0, NATIVE_GROUP_MODE_STANDARD_LEGACY)
             return
         }
@@ -1578,17 +1635,31 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 "$operatingChannel ($frequency MHz) instead. The group cannot be told which band to " +
                 "use here; this restricts which frequencies it may pick."
         )
-        WifiP2pChannelCompat.setOperatingChannel(mgr, ch, operatingChannel) { applied, detail ->
-            legacyChannelRestrictionApplied = applied
-            if (applied) {
-                AppLog.i("WifiDirectManager: operating channel $operatingChannel ($frequency MHz) $detail.")
-            } else {
-                AppLog.w(
-                    "WifiDirectManager: this unit would not take an operating channel ($detail), so " +
-                        "the group's band stays the driver's choice, as it was before."
-                )
+        // CarLink: compensate even if stop() wins the race with the setter's callback.
+        legacyChannelRestrictionApplied = true
+        WifiP2pChannelCompat.setOperatingChannel(mgr, ch, operatingChannel) { outcome, detail ->
+            if (supersededByStop(gen, "operating channel result")) return@setOperatingChannel
+            AppLog.i("WifiDirectManager: operating channel $operatingChannel ($frequency MHz) $detail.")
+            if (outcome != WifiP2pChannelCompat.Outcome.APPLIED && stationChannel != 0) pieStationPinUnavailable = true
+            if (outcome == WifiP2pChannelCompat.Outcome.UNKNOWN) {
+                retryWithoutLegacyChannel(mgr, ch, gen, NATIVE_GROUP_MODE_STANDARD_LEGACY)
+                return@setOperatingChannel
             }
+            legacyChannelRestrictionApplied = outcome == WifiP2pChannelCompat.Outcome.APPLIED
             standardCreateGroup(mgr, ch, 0, NATIVE_GROUP_MODE_STANDARD_LEGACY)
+        }
+    }
+
+    // CarLink: never carry a rejected/uncertain pin into recovery, including on BUSY.
+    private fun retryWithoutLegacyChannel(
+        mgr: WifiP2pManager, ch: WifiP2pManager.Channel, gen: Int, groupMode: String,
+    ) {
+        legacyChannelFallbackUsed = true
+        WifiP2pChannelCompat.clearOperatingChannel(mgr, ch) { cleared, detail ->
+            if (supersededByStop(gen, "operating channel cleanup")) return@clearOperatingChannel
+            legacyChannelRestrictionApplied = !cleared
+            AppLog.i("WifiDirectManager: operating channel cleanup cleared=$cleared ($detail).")
+            standardCreateGroup(mgr, ch, 0, groupMode)
         }
     }
 
@@ -1665,7 +1736,8 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                 if (supersededByStop(gen, "create result")) return
                 if (cancelStuckCreate(mgr, ch, reason) { standardCreateGroup(mgr, ch, retryCount, groupMode) }) return // CarLink
                 val reasonStr = getP2pErrorString(reason)
-                if (reason == 2 && retryCount < MAX_NATIVE_STANDARD_CREATE_RETRIES) {
+                if (reason == 2 && retryCount < MAX_NATIVE_STANDARD_CREATE_RETRIES &&
+                    (!legacyChannelRestrictionApplied || legacyChannelFallbackUsed)) {
                     AppLog.w("WifiDirectManager: standard createGroup failed ($reasonStr), removing group and retrying standard in 2s...")
                     removeOwnedGroup(mgr, ch, object : WifiP2pManager.ActionListener {
                         override fun onSuccess() { postSessionDelayed({ standardCreateGroup(mgr, ch, retryCount + 1, groupMode) }, 2000L) }
@@ -1675,17 +1747,10 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
                     // The restriction is a frequency list, so a unit whose P2P firmware cannot host a
                     // group owner on that band has nowhere legal to put one and fails outright rather
                     // than landing on 2.4 GHz. Give the list back and let it choose, once.
-                    legacyChannelFallbackUsed = true
-                    AppLog.w(
-                        "WifiDirectManager: no group formed while the 5 GHz operating channel was " +
-                            "requested ($reasonStr). Clearing the restriction and letting this unit " +
-                            "pick its own channel - it cannot host a group owner on that band."
-                    )
-                    WifiP2pChannelCompat.clearOperatingChannel(mgr, ch) { _, detail ->
-                        legacyChannelRestrictionApplied = false
-                        AppLog.i("WifiDirectManager: operating channel restriction cleared ($detail).")
-                        standardCreateGroup(mgr, ch, 0, groupMode)
-                    }
+                    // CarLink: clear before retrying, including when the restricted create was busy.
+                    if (!App.provide(context).settings.p2pLegacyFiveGhz) pieStationPinUnavailable = true
+                    AppLog.w("WifiDirectManager: pinned group failed ($reasonStr), retrying without a pin.")
+                    retryWithoutLegacyChannel(mgr, ch, gen, groupMode)
                 } else {
                     AppLog.e("WifiDirectManager: createQuietGroup failed completely! Reason: $reasonStr")
                     com.andrerinas.openheadunit.HostIntegration.engineEvent(context, // CarLink: #40
@@ -1712,11 +1777,14 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
      */
     private fun releaseLegacyChannelRestriction(mgr: WifiP2pManager, ch: WifiP2pManager.Channel) {
         if (!legacyChannelRestrictionApplied) return
+        val gen = generation
         legacyChannelRestrictionApplied = false
         WifiP2pChannelCompat.clearOperatingChannel(mgr, ch) { applied, detail ->
             if (applied) {
                 AppLog.i("WifiDirectManager: operating channel restriction released; discovery can use the social channels again.")
             } else {
+                // CarLink: if still active, give stop() a final chance to clear this pin.
+                if (sessionOwnership.current(gen)) legacyChannelRestrictionApplied = true
                 AppLog.w(
                     "WifiDirectManager: could not release the operating channel restriction ($detail). " +
                         "Peer discovery may stay crippled until WiFi is restarted."
@@ -2050,7 +2118,7 @@ class WifiDirectManager(private val context: Context) : WifiP2pManager.Connectio
         native5GhzBandMismatchRetries = 0
         lastUnfriendlyChannelSsid = null
         lastCoexistenceSsid = null
-        lastFrequencyUnreadableSsid = null
+        lastPieRadioSsid = null
         nativeJoinWatchdogSsid = null
         nativeRecreateCount = 0
         lastNativeGroupStatusMessage = null

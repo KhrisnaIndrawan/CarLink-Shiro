@@ -12,6 +12,12 @@ object NativeGroupFrequencyPolicy {
         return if (stationFrequency in stationChannels) stationFrequency else 0
     }
 
+    // CarLink: Pie accepts a channel number before creation. Leave manual 36/149 choices,
+    // unavailable stations, older releases and the public Android 10+ API alone.
+    fun pieStationChannel(sdkInt: Int, preferred: Int, manualChannel: Boolean): Int =
+        if (sdkInt == 28 && !manualChannel && preferred in stationChannels) (preferred - 5000) / 5
+        else P2pOperatingChannelPolicy.CHANNEL_UNRESTRICTED
+
     // CarLink: upstream PR #120. A working or unknown channel is safer than an unnecessary rejoin.
     fun shouldRetuneKeptGroup(
         live: Int, preferred: Int, canRequestBand: Boolean, hasClient: Boolean, sessionBusy: Boolean,
