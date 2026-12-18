@@ -72,6 +72,17 @@ Android. It leaves startup scripts and system processes alone. It repeats
 the stereo Bluetooth check because disabling ZLink can remove the service on
 port 3152. The control never changes a pairing, hotspot, or firmware setting.
 
+## Song details in ShiroOS
+
+Starting with Shiro 1.0.27, Android Auto shares the current song with Android's media
+session by default. The phone supplies the title, artist, cover and playback time.
+An existing choice to disable this setting is preserved. Audio routing stays the same.
+
+In ShiroOS, open **Settings → Music → Music from any app**, select **ShiroOS** and
+allow notification access. Android grants access to other apps' notifications too.
+Play a song in Android Auto or CarPlay and return to Home. With ShiroOS 2.53.2,
+disconnecting CarPlay clears the previous track or shows the next active player.
+
 ## Sound in the floating panel
 
 From Shiro 1.0.22, tap the floating CarLink button during projection. Use the

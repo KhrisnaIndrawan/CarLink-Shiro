@@ -4,6 +4,11 @@ CarLink's releases, newest first. Versions follow `major.minor.patch`; each one 
 [GitHub](https://github.com/F-e-n-y-x/CarLink/releases) with its APK. The text under each version
 is what the in-app update popup shows.
 
+## CarLink Shiro 1.0.27
+
+- Android Auto now shares song details with the head unit's music widget by default.
+  [Set up the ShiroOS widget](docs/SHIRO.md#song-details-in-shiroos).
+
 ## [Unreleased]
 - The floating CarLink button now goes all the way to the left or right edge where you drop it. It used to stop well short of the driver's side to keep clear of CarPlay's dock, so a button you had parked next to the dock may now sit at the very edge; drag it back if it covers an icon (#130, reported by gongloo).
 - The floating panel's Dimmer levels (Off · 1 · 2 · 3) no longer spill out of their buttons on stereos with a larger font size (#130).

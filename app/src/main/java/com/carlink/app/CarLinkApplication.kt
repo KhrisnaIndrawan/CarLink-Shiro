@@ -67,6 +67,7 @@ class CarLinkApplication : App() {
         HostIntegration.appName = name
         HostIntegration.serviceChannelName = getString(R.string.carlink_notification_channel_android_auto)
         HostIntegration.mediaSessionTag = "CarLink Android Auto"
+        HostIntegration.syncMediaSessionWithAaMetadataByDefault = ReleaseRepo.current == ReleaseRepo.SHIRO
         HostIntegration.toastHandler = { context, text, forced ->
             val hint = text.toString() == context.getString(com.andrerinas.openheadunit.R.string.wifi_disconnect_toast)
             val shown = EngineToastFilter.shows(forced, hint)

@@ -29,6 +29,9 @@ object HostIntegration {
     @JvmStatic
     var mediaSessionTag: String = "HeadunitRevived"
 
+    // CarLink can opt into phone metadata while keeping the standalone default off.
+    @Volatile var syncMediaSessionWithAaMetadataByDefault: Boolean = false
+
     /** CarLink's short-lived wheel learning window. True consumes the media event. */
     @Volatile var onLearnMediaButton: ((android.view.KeyEvent) -> Boolean)? = null // CarLink
 

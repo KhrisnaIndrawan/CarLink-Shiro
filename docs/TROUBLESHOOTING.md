@@ -151,6 +151,11 @@ affected. Please report it with the iOS version.
 
 ## Other
 
+**ShiroOS shows “Connected” while a song is playing.** Update CarLink Shiro to
+1.0.27 or later, reconnect Android Auto and start a song on the phone. Check
+[notification access for ShiroOS](SHIRO.md#song-details-in-shiroos). If a CarPlay
+title stays after disconnecting, update ShiroOS to 2.53.2 or later.
+
 **The other person can't hear me on calls, or hears an echo.** On a stereo with its own
 Bluetooth phone link (AutoChips and other head units with a built-in hands-free), the stereo's
 phone app can take the microphone while CarPlay or Android Auto carries the call
