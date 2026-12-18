@@ -277,6 +277,17 @@ private fun diagnosticsEntries(): List<GalleryEntry> = listOf(
         DiagnosticsContent(DiagnosticsUi(link, null, started, previewChecks, previewLog(),
             com.carlink.app.ui.diagnostics.previewHealth()), GalleryDiagnosticsActions)
     },
+    GalleryEntry("diagnostics", "last-drive", configs = setOf("tablet", "car-landscape", "phone-portrait")) {
+        val metrics = com.carlink.core.connection.ProjectionMetrics.Snapshot(7, 4_860_000, 5_480, 0, 0, 0,
+            com.carlink.core.connection.ProjectionMetrics.Music(1, 0, 78, 0, 0, 22, 0), null)
+        com.carlink.app.ui.premium.PremiumScreen("Diagnostics", onBack = {}) { margin ->
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = margin).widthIn(max = 600.dp)) {
+                com.carlink.app.ui.diagnostics.SessionCard(DiagnosticsUi(LinkState.Idle, null, null, null, null, metrics = metrics))
+            }
+        }
+    },
     // The Phones card alone (in the full screen it sits below the fold on most windows).
     GalleryEntry("diagnostics", "phones-card") {
         com.carlink.app.ui.premium.PremiumScreen("Diagnostics", onBack = {}) { margin ->

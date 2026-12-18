@@ -29,6 +29,7 @@ import com.shilapi.xcertplay.CarPlayHostActivity
 import com.shilapi.xcertplay.CarPlayHostIntegration
 import com.shilapi.xcertplay.CarPlayHostIntegration.HostState
 import com.shilapi.xcertplay.hud.BydNavigationOutputs
+import com.shilapi.xcertplay.media.HostAudio
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.CarPlayStatusBus
 import com.shilapi.xcertplay.orchestration.WiredStartupTimeline
@@ -153,6 +154,7 @@ class CarPlayAdapter internal constructor(
         this.tracker = tracker
         this.plan = plan
         this.listener = listener
+        plan.metrics?.let { HostAudio.onMediaWindow = it::mediaWindow }
         hooks.addHostStateListener(hostStateListener)
         hooks.addStatusListener(statusListener)
         hooks.setMilestoneListener(milestoneListener)
@@ -239,6 +241,7 @@ class CarPlayAdapter internal constructor(
     private fun onMilestone(phase: WirelessStartupTimeline.Phase) {
         val tracker = tracker ?: return
         if (listener == null) return
+        if (plan?.path == WirelessPath.CAR_HOTSPOT) plan?.metrics?.hotspotPhase(phase)
         if (watching) {
             // Discovery on our bound interface also confirms a join when Pie's client list is empty.
             val observed = if ((pieDirect || plan?.path == WirelessPath.CAR_HOTSPOT) &&
@@ -302,6 +305,7 @@ class CarPlayAdapter internal constructor(
     }
 
     private fun detach() {
+        if (plan?.metrics != null) HostAudio.onMediaWindow = null
         if (watching) {
             watching = false
             main.removeCallbacks(linkPoll)

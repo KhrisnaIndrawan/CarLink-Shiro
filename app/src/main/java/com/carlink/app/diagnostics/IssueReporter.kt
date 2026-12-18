@@ -8,9 +8,13 @@ import android.os.Build
 import android.util.DisplayMetrics
 import com.carlink.app.R
 import com.carlink.app.ui.home.failureCopyRes
+import com.carlink.core.connection.ConnectionProfiles
 import com.carlink.core.connection.DeviceCapabilities
 import com.carlink.core.connection.FailureReason
+import com.carlink.core.connection.PathHealth
 import com.carlink.core.connection.PhoneHealth
+import com.carlink.core.connection.ProjectionMetrics
+import com.carlink.core.connection.SessionRequest
 import com.carlink.core.connection.SessionState
 import com.carlink.core.connection.toLinkProblem
 import com.carlink.core.core.Engine
@@ -19,7 +23,12 @@ import com.carlink.core.detect.ExternalBluetoothProbe
 import com.carlink.core.settings.WirelessPath
 
 /** A session state other than Idle, and when CarLink last saw it change (epoch millis). */
-data class LastSession(val state: SessionState, val atMillis: Long)
+data class LastSession(
+    val state: SessionState,
+    val atMillis: Long,
+    val metrics: ProjectionMetrics.Snapshot? = null,
+    val stopped: Boolean = false,
+)
 
 /**
  * Gathers [GitHubIssueReport.Facts] on the device (off the main thread) and opens the result:
@@ -106,12 +115,16 @@ object IssueReporter {
 
     /**
      * The sessions the report describes: this process's last session of each engine, else the last
-     * problem in that engine's newest phone record. A failed session comes first (the report is about
-     * it: it fills the form's fields and leads "What happened"), then newest first.
+     * problem in that engine's newest phone record. Shiro attaches counters only to its latest
+     * request. Prefer that drive over a stale failure in another engine when it reached a picture.
+     * In the absence of a measured drive keep the failure-first ordering (#78–80).
      */
     fun sessions(last: Map<Engine, LastSession>, health: List<PhoneHealth>): List<GitHubIssueReport.Session> =
-        Engine.entries.mapNotNull { engine -> last[engine]?.let(::session) ?: health.firstOrNull { it.engine == engine }?.let(::session) }
-            .sortedWith(compareByDescending<GitHubIssueReport.Session> { it.failed }.thenByDescending { it.atMillis ?: 0L })
+        Engine.entries.mapNotNull { engine ->
+            last[engine]?.let { session(it, health) } ?: health.firstOrNull { it.engine == engine }?.let(::session)
+        }
+            .sortedWith(compareByDescending<GitHubIssueReport.Session> { it.metrics?.firstFrameMs != null }
+                .thenByDescending { it.failed }.thenByDescending { it.atMillis ?: 0L })
 
     // Opening a form or displaying its QR code does not confirm that GitHub created an issue.
 
@@ -130,7 +143,27 @@ object IssueReporter {
             .putString("key", GitHubIssueReport.sameReportKey(report)).putLong("at", System.currentTimeMillis()).apply()
     }
 
-    fun session(last: LastSession): GitHubIssueReport.Session? = when (val state = last.state) {
+    fun session(last: LastSession, health: List<PhoneHealth> = emptyList()): GitHubIssueReport.Session? {
+        val base = describe(last) ?: return null
+        val request = when (val state = last.state) {
+            is SessionState.Active -> state.request
+            is SessionState.Failed -> state.request
+            else -> return base
+        }
+        val metrics = last.metrics ?: return base
+        return base.copy(sessionNumber = metrics.number, metrics = metrics, history = history(request, base.path, health))
+    }
+
+    internal fun history(request: SessionRequest, path: WirelessPath?, health: List<PhoneHealth>): PathHealth? {
+        // Phone names can be identical. Only take the exact local profile and path, never export its key.
+        if (request.transport == Transport.WIRELESS && (request.phoneAddress.isNullOrBlank() || path == null)) return null
+        if (request.phoneAddress.isNullOrBlank() && request.phoneName.isNullOrBlank()) return null
+        val key = ConnectionProfiles.keyOf(request)
+        return health.firstOrNull { it.key == key && it.engine == request.engine }
+            ?.paths?.firstOrNull { it.path == ConnectionProfiles.pathName(path) && it.attempts > 0 }
+    }
+
+    private fun describe(last: LastSession): GitHubIssueReport.Session? = when (val state = last.state) {
         is SessionState.Failed -> GitHubIssueReport.Session(state.request.engine, state.request.transport, state.path,
             state.request.phoneName, failed = true, problem = state.reason.toLinkProblem(), reason = state.reason,
             detail = com.carlink.core.connection.EngineWording.clean(state.detail), atMillis = last.atMillis)
@@ -138,7 +171,8 @@ object IssueReporter {
             state.request.phoneName, failed = true, problem = state.problems.firstOrNull()?.toLinkProblem(),
             detail = "blocked: " + state.problems.joinToString(","), atMillis = last.atMillis)
         is SessionState.Active -> GitHubIssueReport.Session(state.request.engine, state.request.transport, state.path,
-            state.request.phoneName, failed = false, detail = "phase ${state.phase}", atMillis = last.atMillis)
+            state.request.phoneName, failed = false, detail = if (last.stopped) "session stopped" else "phase ${state.phase}",
+            atMillis = last.atMillis)
         SessionState.Idle -> null
     }
 

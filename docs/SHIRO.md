@@ -129,6 +129,34 @@ An entry can be stale or belong to another device. The check keeps only the
 status and never sends or saves IP or hardware addresses. It does not affect
 retries. A missing field can mean the relevant log lines have rotated out.
 
+### Session and music diagnostics
+
+From Shiro 1.0.26, open **Diagnostics** while parked and look for **Live session**
+or **Last session**. The [example card](screenshots/diagnostics/diagnostics_last-drive_car-landscape_dark.webp)
+uses simulated data. The counters survive log rotation. They cover one connection
+request, including automatic retries, and reset on the next request or app process
+restart. For an intermittent sound problem, review the report before starting
+another connection. Note roughly when the sound cut out and whether the picture
+froze at the same time.
+
+**Phone QR** includes a compact summary. **Open GitHub** can include more detail.
+Missing values mean Shiro had no observation or the link ran out of room.
+
+| Reviewed report | How to read it |
+| --- | --- |
+| `up`, `firstFrame` | Total time with a picture, excluding recovery, and time from the request to the first picture. |
+| `startRetries`, `drops`, `reconnects` | Retries before the first picture, interruptions after it and returns to a picture following an interruption. A normal stop and a planned display restart do not count as drops. |
+| `underruns`, `lateDrops`, `maxGap`, `rebuffers` | CarPlay music output underruns, discarded late packets, longest observed packet gap and buffer refills after a stall. The detailed report also shows the longest output write, write errors and decoder drops. |
+| `sampleEnd`, `sampleGap`, `sampleWrite` | End time from the request, longest packet gap and longest write in the most recent music sample with an underrun, rebuffer or write error. These let you compare events in the same sample. |
+| `ok`, `median` | Successful attempts out of up to 20 recorded outcomes for the same phone and connection path, and median time to a picture for successful attempts. History can include earlier releases and multiple attempts in one drive. |
+| `wifiConfig`, `startSession`, `peer`, `tcp` | Car hotspot milestones for the latest attempt, in milliseconds from the original request. A peer can be observed through association or service discovery. This alone does not confirm the iPhone joined the hotspot. |
+
+Music statistics use the player's existing five-second samples and final sample.
+A pause can also produce a gap. Counts alone cannot establish when an audible
+hiccup occurred or what caused it. Shiro keeps numbers in memory without saving
+audio. These additions only go into reports you review. Automatic failure summaries
+keep their existing fields and opt-in setting.
+
 ### Optional automatic reports
 
 Automatic reports start **off**. On signed Shiro releases from 1.0.21, the fork

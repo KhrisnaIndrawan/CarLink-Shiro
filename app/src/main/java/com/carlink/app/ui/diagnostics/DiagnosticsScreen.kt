@@ -67,6 +67,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.carlink.app.R
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
+import com.carlink.core.connection.ProjectionMetrics
 import com.carlink.core.core.Engine
 import com.carlink.core.core.LinkStage
 import com.carlink.core.core.LinkState
@@ -131,6 +132,7 @@ internal data class DiagnosticsUi(
     val health: List<com.carlink.core.connection.PhoneHealth> = emptyList(),
     /** This device and each known phone, with the facts detected and where each came from. */
     val detected: List<DetectedDevice> = emptyList(),
+    val metrics: ProjectionMetrics.Snapshot? = null,
 )
 
 internal interface DiagnosticsActions {
@@ -239,7 +241,9 @@ fun DiagnosticsScreen(vm: CarLinkViewModel, onBack: () -> Unit, openSettings: (S
     val detected by produceState<List<DetectedDevice>>(emptyList(), health, home.phones, resumes) {
         value = withContext(Dispatchers.Default) { detectedDevices(context) }
     }
-    DiagnosticsContent(DiagnosticsUi(home.link, home.connectedSince, attemptStartedAt, checks, log, health, detected), actions)
+    // The existing log refresh sees every audio stats interval, with no new polling during projection.
+    val metrics = remember(log, home.link, resumes) { vm.projectionSnapshot() }
+    DiagnosticsContent(DiagnosticsUi(home.link, home.connectedSince, attemptStartedAt, checks, log, health, detected, metrics), actions)
 }
 
 /**
@@ -377,16 +381,51 @@ private fun ReportButton(onReport: () -> Unit, takeFocus: Boolean) {
 // ---- Live session -------------------------------------------------------------------------
 
 @Composable
-private fun SessionCard(ui: DiagnosticsUi) {
+internal fun SessionCard(ui: DiagnosticsUi) {
     val link = ui.link
+    val stats = ui.metrics?.takeIf { it.firstFrameMs != null }
+    val last = link.stage == LinkStage.IDLE && stats != null
     GlassGroup(header = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { GroupHeader(stringResource(R.string.carlink_diag_live_session), icon = R.drawable.carlink_ic_monitor_heart) }
+            Box(Modifier.weight(1f)) {
+                GroupHeader(stringResource(if (last) R.string.carlink_diag_last_session else R.string.carlink_diag_live_session),
+                    icon = R.drawable.carlink_ic_monitor_heart)
+            }
             if (link.stage != LinkStage.IDLE) StageTag(link.stage)
         }
     }) {
         Column(Modifier.fillMaxWidth().padding(start = rowPadding, end = rowPadding, top = 12.dp, bottom = rowPadding)) {
-            if (link.stage == LinkStage.IDLE) IdleSession() else ActiveSession(ui)
+            if (link.stage != LinkStage.IDLE) ActiveSession(ui) else if (!last) IdleSession()
+            if (stats != null) {
+                if (!last) Spacer(Modifier.height(CarLinkTokens.dimens.targetGap))
+                ProjectionSummary(stats, showTotal = link.stage != LinkStage.CONNECTED || stats.reconnects > 0)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectionSummary(stats: ProjectionMetrics.Snapshot, showTotal: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (showTotal) stats.connectedMs?.let {
+            Text(stringResource(R.string.carlink_diag_connected_total, formatElapsed(it)),
+                style = type.titleMedium, color = scheme.onSurface)
+        }
+        stats.firstFrameMs?.let {
+            Text(stringResource(R.string.carlink_diag_picture_stats, com.carlink.app.ui.home.secondsText(it), stats.startupRetries),
+                style = type.bodyMedium, color = scheme.onSurfaceVariant)
+        }
+        Text(stringResource(R.string.carlink_diag_recovery_stats, stats.drops, stats.reconnects),
+            style = type.bodyMedium, color = scheme.onSurfaceVariant)
+        stats.music?.let { music ->
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.carlink_diag_music), style = type.titleMedium, color = scheme.onSurface)
+            Text(stringResource(R.string.carlink_diag_music_output, music.underruns, music.rebuffers),
+                style = type.bodyMedium, color = scheme.onSurfaceVariant)
+            Text(stringResource(R.string.carlink_diag_music_packets, music.lateDrops, music.maxGapMs),
+                style = type.bodyMedium, color = scheme.onSurfaceVariant)
         }
     }
 }

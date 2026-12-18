@@ -5,6 +5,16 @@ package com.shilapi.xcertplay.media
  * records exactly as upstream.
  */
 object HostAudio {
+    /** CarLink: existing five-second music counters, including the last partial window. No audio data. */
+    data class MediaWindow(
+        val underruns: Int, val lateDrops: Int, val maxGapMs: Long, val rebuffers: Int,
+        val writeErrors: Int, val maxWriteMs: Long, val decoderDrops: Int,
+    )
+
+    /** Captured once per sink so late callbacks from a closing renderer stay with its own session. */
+    @Volatile
+    var onMediaWindow: ((MediaWindow) -> Unit)? = null
+
     /**
      * Scales played PCM in place before it is written to the track. The first argument is the
      * stream's own channel (`AudioChannel` name: MEDIA, PHONE, ASSISTANT, NAVIGATION), also when a

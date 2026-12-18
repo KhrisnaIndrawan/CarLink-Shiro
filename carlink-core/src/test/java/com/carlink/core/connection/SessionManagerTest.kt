@@ -140,10 +140,10 @@ class SessionManagerTest {
     private var profiles = ConnectionProfiles()
 
     private var perfDecisions = 0
-    private fun manager() = SessionManager(
+    private fun manager(collectMetrics: Boolean = false) = SessionManager(
         mapOf(Engine.CARPLAY to carPlay, Engine.ANDROID_AUTO to androidAuto), env,
         applySettings = { applied += it }, worker = { it.run() }, profiles = profiles,
-        startPerfSession = { perfDecisions++ },
+        startPerfSession = { perfDecisions++ }, collectProjectionMetrics = collectMetrics,
     )
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -151,6 +151,101 @@ class SessionManagerTest {
     private val starts get() = log.filter { "start" in it }
 
     // --- Basic flow ---------------------------------------------------------------------------
+
+    @Test fun longDriveSeparatesStartRetriesFromLostPicturesAndFreezesTimeOnDisconnect() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager(collectMetrics = true)
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        val metrics = checkNotNull(m.metrics)
+        assertTrue(carPlay.plan?.metrics === metrics)
+        advance(1_000)
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.PHONE_NEVER_REACHED_CAR)); idle()
+        assertEquals(null, metrics.snapshot().connectedMs)
+        advance(4_630)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(81 * 60_000L)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        val continuous = metrics.snapshot()
+        assertEquals(5_630L, continuous.firstFrameMs)
+        assertEquals(4_860_000L, continuous.connectedMs)
+        assertEquals(1, continuous.startupRetries)
+        assertEquals(0, continuous.drops)
+        assertEquals(0, continuous.reconnects)
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.LINK_TOO_WEAK)); idle()
+        advance(1_000)
+        carPlay.emit(AdapterEvent.Retrying(2, FailureReason.LINK_TOO_WEAK)); idle()
+        advance(1_000)
+        assertEquals(continuous.copy(drops = 1), metrics.snapshot())
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(10_000)
+        m.disconnect(); idle()
+        advance(120_000)
+        assertEquals(continuous.copy(connectedMs = 4_870_000L, drops = 1, reconnects = 1), metrics.snapshot())
+        val stopped = m.stoppedProjection as SessionState.Active
+        assertEquals(WirelessPath.CAR_HOTSPOT, stopped.path)
+        assertEquals("AA:BB", stopped.request.phoneAddress)
+        m.stop()
+        assertEquals(stopped, m.stoppedProjection)
+        m.connect("CC:DD", PhoneKind.IPHONE, "iPhone"); idle()
+        assertEquals(null, m.stoppedProjection)
+        val next = checkNotNull(m.metrics).snapshot()
+        assertEquals(continuous.number + 1, next.number)
+        assertEquals(null, next.firstFrameMs)
+        assertEquals(null, next.connectedMs)
+        assertEquals(0, next.drops)
+        assertEquals(0, next.startupRetries)
+    }
+
+    @Test fun aDisplayRestartAndANormalEndAreNotDrops() {
+        val m = manager(collectMetrics = true)
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(3_000)
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.LINK_TOO_WEAK, signal = CarPlayRetrySignal.DISPLAY_CHANGE)); idle()
+        advance(1_500)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(2_000)
+        carPlay.emit(AdapterEvent.Restart("orientation")); idle()
+        advance(500)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(1_000)
+        carPlay.emit(AdapterEvent.Ended(byUser = false)); idle()
+        advance(9_000)
+        val result = checkNotNull(m.metrics).snapshot()
+        assertEquals(6_000L, result.connectedMs)
+        assertEquals(0, result.drops)
+        assertEquals(0, result.reconnects)
+    }
+
+    @Test fun aFailedRecoveryIsOneLossUntilAnotherPictureAndDoesNotChangeTheBudget() {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val m = manager(collectMetrics = true)
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        carPlay.emit(AdapterEvent.Connected); idle()
+        advance(2_000)
+        repeat(5) {
+            carPlay.emit(AdapterEvent.Failed(FailureReason.LINK_TOO_WEAK, "timeout")); idle()
+            advance(10_000)
+        }
+        assertTrue(m.state.value is SessionState.Failed)
+        val failed = checkNotNull(m.metrics).snapshot()
+        assertEquals(1, failed.drops)
+        assertEquals(0, failed.reconnects)
+        assertEquals(2_000L, failed.connectedMs)
+        assertEquals(5, starts.size)
+        val end = m.state.value
+        m.stop()
+        assertEquals(end, m.stoppedProjection)
+    }
+
+    @Test fun sessionMetricsAreOptInForTheHost() {
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        assertEquals(null, m.metrics)
+        assertEquals(null, carPlay.plan?.metrics)
+        m.stop()
+        assertEquals(null, m.stoppedProjection)
+    }
 
     @Test fun theExperimentArmIsDecidedOncePerConnectionRequest() {
         paths = listOf(WirelessPath.WIFI_DIRECT)

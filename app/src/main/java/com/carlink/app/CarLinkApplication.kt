@@ -7,6 +7,7 @@ import com.carlink.app.engine.EngineToastFilter
 import com.carlink.app.entry.HomeLauncher
 import com.carlink.app.ui.HomeActivity
 import com.carlink.app.ui.home.CarPlayWaitingContent
+import com.carlink.app.update.ReleaseRepo
 import com.carlink.core.connection.CarLinkConfig
 import com.carlink.core.connection.CarLinkCore
 import com.shilapi.xcertplay.CarPlayHostIntegration
@@ -34,6 +35,7 @@ class CarLinkApplication : App() {
             accessoryName = getString(R.string.app_name),
             host = HomeLauncher,
             waitingView = CarPlayWaitingContent::create,
+            collectProjectionMetrics = ReleaseRepo.current == ReleaseRepo.SHIRO,
         ))
         // Field logging for UI lag and reconnects (PERF ui/stall/net/cpu lines, docs/perf/LEDGER.md B1).
         com.carlink.core.perf.PerfProbe.install(this, engineProcess = isAndroidAutoProcess,

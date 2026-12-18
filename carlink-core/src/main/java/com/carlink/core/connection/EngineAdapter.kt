@@ -108,6 +108,8 @@ data class SessionPlan(
     val selfMode: Boolean = false,
     /** Right after a connection-type switch: the join deadline [SwitchJoinPolicy] allows (the phone first leaves its old network); 0 = none. */
     val joinGraceMillis: Long = 0,
+    /** The request's optional diagnostics, shared across its attempts. */
+    val metrics: ProjectionMetrics? = null,
 )
 
 /** What an engine reports during a session. */

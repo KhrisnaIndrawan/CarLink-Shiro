@@ -270,6 +270,7 @@ class AndroidMediaSink(
     private val callEchoReferences = ConcurrentHashMap<AudioStreamId, EchoReference>()
     private val appContext = context?.applicationContext
     private val ambientSinkToken = AmbientMusicController.openSink(appContext, onAudioDiagnostic)
+    private val onMediaWindow = HostAudio.onMediaWindow // CarLink: belongs to this sink, even during teardown.
     private val audioManager = appContext?.getSystemService(AudioManager::class.java)
     private val audioFocusCoordinator = AudioFocusCoordinator(
         appContext,
@@ -840,6 +841,7 @@ class AndroidMediaSink(
             echoReference = echoReference,
             voiceFilter = callVoiceFilter && format.audioType == TELEPHONY_AUDIO_TYPE,
         ).also {
+            if (format.audioType == "media") it.onMediaWindow = onMediaWindow // CarLink: exclude calls and prompts.
             if (format.audioType == TELEPHONY_AUDIO_TYPE) it.callBufferMillis = callBufferMillis
             it.readMusicVolume = ::readMusicVolume
             it.setNavigationAttenuationDb(navigationAttenuationDb)
@@ -1977,6 +1979,7 @@ private class AudioRenderer(
      * constructor parameter: tests find the constructor by its parameter count.
      */
     var callBufferMillis = 0
+    var onMediaWindow: ((HostAudio.MediaWindow) -> Unit)? = null // CarLink: set by the sink before the worker starts.
     private var decoderUnavailablePackets = 0
     private var outputBuffers = 0
     private var firstPcmLogged = false
@@ -2008,6 +2011,8 @@ private class AudioRenderer(
     private var maxWriteMs = 0L
     private var statsWindowStartNs = 0L
     private var statsLastUnderruns = 0
+    private var statsLastRebuffers = 0 // CarLink: these two counters are cumulative per renderer.
+    private var statsLastDecoderDrops = 0
     private var bytesPerSecond = 0
     private var bufferProgress = AudioBufferProgress(frameBytes)
     private var underrunsAtPlaybackStart = 0
@@ -3063,6 +3068,9 @@ private class AudioRenderer(
         // "PHONE " marks the iPhone's own log lines, which the report drops, and it dropped every
         // call's playback line with it (#647).
         val channelName = if (mappedChannel == AudioChannel.PHONE) "CALL" else mappedChannel?.name
+        // CarLink: sample each atomic counter once for both the journal and the optional host summary.
+        val lateDrops = packetsLateDropped.getAndSet(0)
+        val gapMs = maxArrivalGapMs.getAndSet(0)
         val line = "audio stats audioType=${format.audioType} channel=$channelName " +
             "routeType=${currentTrack?.routedDevice?.type ?: -1} codec=${format.codec} " +
             "trackState=${currentTrack?.state ?: -1} playState=${currentTrack?.playState ?: -1} " +
@@ -3070,8 +3078,8 @@ private class AudioRenderer(
             "trackBufferFrames=${currentTrack?.bufferSizeInFrames ?: -1} " +
             "rx=${packetsReceived.getAndSet(0)} " +
             "dropped=${packetsDropped.getAndSet(0)} reordered=${packetsReordered.getAndSet(0)} " +
-            "lateDropped=${packetsLateDropped.getAndSet(0)} underruns=+${underruns - statsLastUnderruns} queue=${queue.size} " +
-            "playing=$playbackStarted maxGapMs=${maxArrivalGapMs.getAndSet(0)} " +
+            "lateDropped=$lateDrops underruns=+${underruns - statsLastUnderruns} queue=${queue.size} " +
+            "playing=$playbackStarted maxGapMs=$gapMs " +
             "sinceRxMs=${if (lastRx == 0L) -1 else (now - lastRx) / 1_000_000L} maxWriteMs=$maxWriteMs " +
             "writtenFrames=$writtenFramesThisWindow totalWrittenFrames=$totalWrittenFrames " +
             "playbackHeadFrames=${playbackHeadFrames ?: -1} playbackAdvanceFrames=${playbackAdvanceFrames ?: -1} " +
@@ -3093,6 +3101,14 @@ private class AudioRenderer(
                 (if (lostMusicFill != null) "lostFramesFilledTotal=$lostFramesFilled " else "") + "ended=$force"
             Log.i(STATS_TAG, decoderLine)
             runCatching { report(decoderLine) }
+        }
+        // CarLink: observe the existing stats flush only. A host failure must never end playback.
+        onMediaWindow?.let { observe ->
+            val window = HostAudio.MediaWindow((underruns - statsLastUnderruns).coerceAtLeast(0), lateDrops, gapMs,
+                rebufferCount - statsLastRebuffers, writeErrorsThisWindow, maxWriteMs, inputDropped - statsLastDecoderDrops)
+            statsLastRebuffers = rebufferCount
+            statsLastDecoderDrops = inputDropped
+            runCatching { observe(window) }
         }
         statsLastUnderruns = underruns
         maxWriteMs = 0L

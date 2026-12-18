@@ -3,6 +3,8 @@ package com.carlink.app.diagnostics
 import com.carlink.app.update.ReleaseRepo
 import com.carlink.core.connection.DeviceSignals
 import com.carlink.core.connection.FailureReason
+import com.carlink.core.connection.PathHealth
+import com.carlink.core.connection.ProjectionMetrics
 import com.carlink.core.core.Engine
 import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.Transport
@@ -116,6 +118,8 @@ object GitHubIssueReport {
         /** What the phone said about itself: "iPhone13,1" / "samsung SM-S928B", and "26.5.2" (iOS only). */
         val phoneModel: String? = null,
         val phoneOs: String? = null,
+        val metrics: ProjectionMetrics.Snapshot? = null,
+        val history: PathHealth? = null,
     )
 
     /** What the stereo Bluetooth probe found (ExternalBluetoothProbe). */
@@ -212,7 +216,7 @@ object GitHubIssueReport {
 
         // The short link (QR code): the form's fields, the error and as much of the error log as a QR
         // code holds (drivers found the scanned report empty without it; Home shows the code full size).
-        // Every QR link starts its error with the one-line digest, which trimming never cuts: most
+        // Every QR link starts its error with the one-line digest, which trimming prioritizes: most
         // reports arrive through the quick code, so it must carry the failure and the stop point.
         val digest = clean(digest(facts), facts.secrets)
         val qrWhat = digest + "\n\n" + clean(whatHappened(facts, short = true), facts.secrets)
@@ -230,7 +234,8 @@ object GitHubIssueReport {
         // The quick link: no log lines and a short error, so the QR code stays coarse enough to scan off a
         // screen; its log field tells the reporter how to attach the log file.
         val quickFields = LinkedHashMap(head)
-        quickFields["what_happened"] = qrWhat
+        val measuredDrive = facts.session?.let { !it.failed && it.metrics?.firstFrameMs != null } == true
+        quickFields["what_happened"] = if (measuredDrive) digest else qrWhat
         quickFields["log"] = if (repo == ReleaseRepo.SHIRO) "Keep full logs private." else QUICK_LOG_NOTE
         var quickUrl = trimWhat(quickFields, QUICK_URL_BUDGET)
         // The digest matters more than the request for the log, which the form's log field also asks for.
@@ -238,8 +243,7 @@ object GitHubIssueReport {
             quickFields.remove("log")
             quickUrl = trimWhat(quickFields, QUICK_URL_BUDGET)
         }
-        // Pie head units can spend the remaining space on a long firmware label and the
-        // repeated Home message. Keep the whole digest in the smallest code.
+        // Give the session counters priority over the repeated Home message and firmware label.
         if (quickUrl.length > QUICK_URL_BUDGET) {
             quickFields["what_happened"] = digest
             quickUrl = qrUrl(quickFields)
@@ -250,9 +254,24 @@ object GitHubIssueReport {
             quickUrl = qrUrl(quickFields)
         }
         if (quickUrl.length > QUICK_URL_BUDGET) {
-            quickFields.remove("phone")
             quickFields["title"] = listOfNotNull(quickFields["projection"], facts.session?.problem?.name)
                 .joinToString(" ").ifBlank { "Connection report" }
+            quickUrl = qrUrl(quickFields)
+        }
+        if (quickUrl.length > QUICK_URL_BUDGET) {
+            quickFields["screen"] = "SDK ${facts.device.sdk}"
+            quickFields.remove("car_brand")
+            quickUrl = qrUrl(quickFields)
+        }
+        if (quickUrl.length > QUICK_URL_BUDGET) {
+            quickFields["phone"] = if (facts.session?.engine == Engine.CARPLAY) "iPhone" else "Android phone"
+            quickUrl = qrUrl(quickFields)
+        }
+        // Even unusually long counters must scan. Never cut a value in half or lose the failure reason.
+        while (quickUrl.length > QUICK_URL_BUDGET) {
+            val line = quickFields.getValue("what_happened")
+            if (' ' !in line) break
+            quickFields["what_happened"] = line.substringBeforeLast(' ')
             quickUrl = qrUrl(quickFields)
         }
         fun shortLink(budget: Int): String {
@@ -269,7 +288,7 @@ object GitHubIssueReport {
                     link = qrUrl(fields)
                 }
             }
-            return link
+            return if (link.length <= budget) link else quickUrl
         }
         val shortUrl = shortLink(SHORT_URL_BUDGET)
         val mediumUrl = shortLink(MEDIUM_URL_BUDGET)
@@ -318,6 +337,7 @@ object GitHubIssueReport {
         val h = facts.hardware
         val stop = s?.engine?.let { timeline(facts.log, it) }?.substringAfterLast(" · ")
         val step = s?.let { carPlayProgress(facts.log, it) }
+        val hasPicture = s?.metrics?.firstFrameMs != null
         return "Digest: " + listOfNotNull(
             s?.let { listOfNotNull(it.engine?.let { e -> if (e == Engine.CARPLAY) "CP" else "AA" }, it.transport?.name, it.path?.name).joinToString("/") }
                 ?.takeIf { it.isNotEmpty() },
@@ -325,9 +345,11 @@ object GitHubIssueReport {
             s?.problem?.let { "problem=$it" },
             s?.reason?.takeIf { it.name != s.problem?.name }?.let { "reason=$it" },
             // A teardown duration alone hid the last wireless step in Shiro reports #2–4.
-            step,
-            if (step == null) stop?.let { "stop=$it" }
+            step ?: "frame=seen".takeIf { hasPicture },
+            if (hasPicture && !s.failed) null
+            else if (step == null) stop?.let { "stop=$it" }
             else stop?.substringAfterLast(" +")?.takeIf { it.matches(Regex("[0-9]+ms")) }?.let { "end=$it" },
+            s?.projectionDigest(),
             h?.let { "ram=${it.totalRamMb}MB" + if (it.lowRamDevice) "(low)" else "" },
             facts.stereoBluetooth?.let { "module=${it.classification}" },
             facts.quirkProfile?.let { "quirks=$it" },
@@ -400,7 +422,9 @@ object GitHubIssueReport {
             } else if (s?.failed != true) {
                 append("No failure on screen; reported from Diagnostics.\n")
                 // #15/#16 arrived with nothing else: say up front that the description is what makes it actionable.
-                if (!short) append("Please write below what you tried and what went wrong; without it the report cannot be acted on.\n")
+                if (!short && s?.metrics?.firstFrameMs != null) {
+                    append("If sound cut out, note the approximate time and whether the picture froze too.\n")
+                } else if (!short) append("Please write below what you tried and what went wrong; without it the report cannot be acted on.\n")
                 append('\n')
             }
         }
@@ -439,7 +463,7 @@ object GitHubIssueReport {
             if (s.failed) "failed" else "no failure",
             time,
         ).joinToString(" · ") + if (labelled) " (the form's fields above describe this one)" else ""
-        val lines = listOfNotNull(
+        val lines = (if (short) emptyList() else s.projectionDetails()) + listOfNotNull(
             (s.phoneModel ?: s.phoneOs)?.let { "Phone: " + listOfNotNull(s.phoneModel, s.phoneOs?.let { v -> "OS $v" }).joinToString(", ") },
             s.problem?.let { "LinkProblem: $it" },
             s.reason?.let { "FailureReason: $it" },
@@ -471,7 +495,7 @@ object GitHubIssueReport {
         val hotspot = if (session.path == WirelessPath.CAR_HOTSPOT) HotspotProgress() else null
         var latestBringUp = true
         var pathSeen = false
-        var frame = false
+        var frame = session.metrics?.firstFrameMs != null
         var retries = 0
         var last: Phase? = null
         var rfcomm: String? = null

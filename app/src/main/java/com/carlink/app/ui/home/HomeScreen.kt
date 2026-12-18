@@ -206,11 +206,15 @@ fun HomeScreen(vm: CarLinkViewModel, navigate: (Route) -> Unit,
         val failed = home.link.stage == com.carlink.core.core.LinkStage.FAILED
         reportPending = failed
         failureReport = if (!failed) null
-        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                com.carlink.app.diagnostics.IssueReporter.build(reportContext, com.carlink.app.diagnostics.IssueReporter.Inputs(
-                    vm.lastSessions(), vm.health.value, vm.carBrandName(), vm.savedSecrets(), vm.reportSettings()))
-            }.getOrNull()
+        else {
+            val sessions = vm.lastSessions()
+            val health = vm.health.value
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.carlink.app.diagnostics.IssueReporter.build(reportContext, com.carlink.app.diagnostics.IssueReporter.Inputs(
+                        sessions, health, vm.carBrandName(), vm.savedSecrets(), vm.reportSettings()))
+                }.getOrNull()
+            }
         }
         reportPending = false
     }

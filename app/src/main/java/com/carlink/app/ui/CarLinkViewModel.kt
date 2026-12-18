@@ -18,6 +18,7 @@ import com.carlink.core.detect.PhonesRepository
 import com.carlink.core.connection.Connection
 import com.carlink.core.connection.SessionState
 import com.carlink.core.connection.WirelessPolicy
+import com.carlink.app.diagnostics.LastSession
 import com.carlink.core.connection.toLinkState
 import com.shilapi.xcertplay.AirPlayPersistence
 import kotlinx.coroutines.flow.map
@@ -153,8 +154,21 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.Eagerly, session.state.value.toLinkState(AirPlayPersistence.loadDirectVideoOutput(app)))
 
     /** The current or last session of each engine in this process (Idle never replaces one): the issue report describes them. */
-    private val lastSessions = HashMap<Engine, com.carlink.app.diagnostics.LastSession>()
-    fun lastSessions(): Map<Engine, com.carlink.app.diagnostics.LastSession> = HashMap(lastSessions)
+    private val lastSessions = HashMap<Engine, LastSession>()
+
+    /** Snapshot only the latest request, on main, before the report reads the log on a worker. */
+    fun lastSessions(): Map<Engine, LastSession> {
+        val saved = HashMap(lastSessions)
+        val metrics = session.metrics ?: return saved
+        val current = session.state.value
+        val state = if (current == SessionState.Idle) session.stoppedProjection ?: return saved else current
+        val engine = state.engine ?: return saved
+        val seen = saved[engine]?.atMillis ?: System.currentTimeMillis()
+        saved[engine] = LastSession(state, seen, metrics.snapshot(), stopped = current == SessionState.Idle)
+        return saved
+    }
+
+    fun projectionSnapshot() = session.metrics?.takeUnless { session.state.value is SessionState.Blocked }?.snapshot()
 
     /** The car brand's name for the issue report ("Other / Generic" until one is chosen). */
     fun carBrandName(): String? = vehicle.value.let { it.brand ?: it.detected }?.displayName
@@ -354,7 +368,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             session.state.collect { state ->
-                state.engine?.let { lastSessions[it] = com.carlink.app.diagnostics.LastSession(state, System.currentTimeMillis()) }
+                state.engine?.let { lastSessions[it] = LastSession(state, System.currentTimeMillis()) }
                 if (state is SessionState.Active && state.phase == SessionState.Phase.Connected) rememberPhone(state.request)
             }
         }

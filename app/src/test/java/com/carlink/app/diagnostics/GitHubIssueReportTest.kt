@@ -1,7 +1,12 @@
 package com.carlink.app.diagnostics
 
 import com.carlink.app.update.ReleaseRepo
+import com.carlink.core.connection.ConnectionProfiles
 import com.carlink.core.connection.FailureReason
+import com.carlink.core.connection.PathHealth
+import com.carlink.core.connection.ProjectionMetrics
+import com.carlink.core.connection.SessionRequest
+import com.carlink.core.connection.SessionState
 import com.carlink.core.core.Engine
 import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.Transport
@@ -313,6 +318,92 @@ class GitHubIssueReportTest {
         phoneName = "iPhone", phoneModel = "iPhone14,2", phoneOs = "27.2.1",
         problem = LinkProblem.PHONE_NEVER_REACHED_CAR, reason = FailureReason.PHONE_NEVER_REACHED_CAR)
 
+    private fun drive() = facts(hotspot.copy(failed = false, problem = null, reason = null, detail = null,
+        metrics = ProjectionMetrics.Snapshot(7, 4_860_000, 5_480, 0, 0, 0,
+            ProjectionMetrics.Music(1, 0, 78, 0, 0, 22, 0), ProjectionMetrics.Hotspot(1100, 2400, 3100, 4333),
+            ProjectionMetrics.OutputSample(1_655_000, ProjectionMetrics.Music(1, 0, 54, 0, 0, 12, 0))),
+        history = PathHealth("CAR_HOTSPOT", 20, 18, 5_881, true)), title = null).copy(
+        versionName = "1.0.26", versionCode = 10026, carBrand = "Honda",
+        device = GitHubIssueReport.Device("Alps", "ac8257_demo", "ac8257", "ac8257_demo", "12.0", 28,
+            2000, 1200, 1333, 800, densityDpi = 240),
+        hardware = com.carlink.core.connection.DeviceSignals(3833, false, 8, listOf("arm64-v8a"), 2000, null),
+        stereoBluetooth = GitHubIssueReport.StereoBluetooth("NONE", ""))
+
+    @Test fun the81MinuteDriveAndItsAudioCountersReachAllQrSizesAndTheBrowserWithNoJournal() {
+        val input = drive()
+        val report = GitHubIssueReport.build(input, ReleaseRepo.SHIRO)
+        val summary = GitHubIssueReport.digest(input)
+        for (value in listOf("frame=seen", "up=4860s", "firstFrame=5480ms", "drops=0", "reconnects=0",
+            "startRetries=0", "underruns=1", "lateDrops=0", "maxGap=78ms", "rebuffers=0", "ok=18/20",
+            "median=5881ms", "wifiConfig=1100ms", "startSession=2400ms", "peer=3100ms", "tcp=4333ms",
+            "sampleEnd=1655s", "sampleGap=54ms", "sampleWrite=12ms")) {
+            assertTrue("$value missing in $summary", value in summary)
+        }
+        assertFalse("end=" in summary)
+        for ((url, limit) in listOf(report.quickUrl to GitHubIssueReport.QUICK_URL_BUDGET,
+            report.mediumUrl to GitHubIssueReport.MEDIUM_URL_BUDGET, report.shortUrl to GitHubIssueReport.SHORT_URL_BUDGET)) {
+            assertTrue("link size ${url.length}", url.length <= limit)
+            assertTrue(GitHubIssueReport.qrModules(url) <= 177)
+            val p = params(URLDecoder.decode(url.substringAfter("return_to="), "UTF-8"))
+            assertTrue(p.getValue("what_happened"), p.getValue("what_happened").startsWith(summary))
+            assertTrue(p.getValue("phone").contains("iPhone14,2"))
+        }
+        assertTrue(report.qrText.contains(summary))
+        assertTrue(report.qrText.length <= GitHubIssueReport.QR_TEXT_BUDGET)
+        val text = params(report.url).getValue("what_happened")
+        for (value in listOf("81 min 0 s", "first picture 5480 ms", "underruns 1", "longest write 22 ms",
+            "18/20", "90%", "median time to picture 5881 ms", "tcp=4333ms", "ended 1655 s after request",
+            "longest gap 54 ms", "longest write 12 ms")) assertTrue(text, value in text)
+        val s = input.session!!
+        val noAudio = input.copy(sessions = listOf(s.copy(metrics = s.metrics!!.copy(music = null, outputSample = null))))
+        assertFalse(GitHubIssueReport.digest(noAudio).contains("underruns="))
+        assertFalse(GitHubIssueReport.build(noAudio, ReleaseRepo.SHIRO).quickUrl == report.quickUrl)
+    }
+
+    @Test fun phoneHistoryUsesTheRightPathAndKeyWithoutExposingEitherPhonesAddress() {
+        val first = SessionRequest(Engine.CARPLAY, Transport.WIRELESS, "AA:BB:CC:DD:EE:01", "iPhone")
+        val other = first.copy(phoneAddress = "AA:BB:CC:DD:EE:02")
+        val profiles = ConnectionProfiles()
+        repeat(21) { profiles.recordSuccess(first, WirelessPath.CAR_HOTSPOT, 5_000) }
+        profiles.recordFailure(first, WirelessPath.CAR_HOTSPOT, "TIMEOUT", null, "Private failure")
+        profiles.recordSuccess(first, WirelessPath.WIFI_DIRECT, 9_000)
+        profiles.recordSuccess(other, WirelessPath.CAR_HOTSPOT, 8_000)
+        val health = profiles.health.value
+        val matched = IssueReporter.history(first, WirelessPath.CAR_HOTSPOT, health)
+        assertEquals(PathHealth("CAR_HOTSPOT", 20, 19, 5_000, false), matched)
+        assertNull(IssueReporter.history(first.copy(phoneAddress = null), WirelessPath.CAR_HOTSPOT, health))
+        assertNull(IssueReporter.history(first, WirelessPath.SAME_WIFI, health))
+        assertNull(IssueReporter.history(first.copy(phoneAddress = "00:00:00:00:00:03"), WirelessPath.CAR_HOTSPOT, health))
+        val facts = drive().let { it.copy(sessions = listOf(it.session!!.copy(history = matched))) }
+        val report = GitHubIssueReport.build(facts, ReleaseRepo.SHIRO)
+        assertTrue(GitHubIssueReport.digest(facts).contains("ok=19/20 median=5000ms"))
+        for (secret in listOf(first.phoneAddress!!, other.phoneAddress!!, "Private failure")) {
+            assertFalse(report.fields.toString().contains(secret))
+            assertFalse(report.qrText.contains(secret))
+            assertFalse(URLDecoder.decode(URLDecoder.decode(report.quickUrl, "UTF-8"), "UTF-8").contains(secret))
+        }
+    }
+
+    @Test fun anOverfullShiroQrDropsWholeOptionalFieldsAndPreservesTheFailure() {
+        val input = drive()
+        val s = input.session!!
+        val extreme = input.copy(device = input.device.copy(model = "車".repeat(95)),
+            sessions = listOf(s.copy(failed = true, phoneModel = "phone".repeat(80),
+                problem = LinkProblem.PHONE_NEVER_REACHED_CAR, reason = FailureReason.PHONE_NEVER_REACHED_CAR,
+                metrics = s.metrics!!.copy(connectedMs = 90_000_000, drops = 100, reconnects = 99,
+                    music = ProjectionMetrics.Music(10000, 1010, 1000, 1010, 1400, 100, 3000)))))
+        val report = GitHubIssueReport.build(extreme, ReleaseRepo.SHIRO)
+        val digest = GitHubIssueReport.digest(extreme)
+        for ((url, limit) in listOf(report.quickUrl to GitHubIssueReport.QUICK_URL_BUDGET,
+            report.mediumUrl to GitHubIssueReport.MEDIUM_URL_BUDGET, report.shortUrl to GitHubIssueReport.SHORT_URL_BUDGET)) {
+            assertTrue("link size ${url.length}", url.length <= limit)
+            val what = params(URLDecoder.decode(url.substringAfter("return_to="), "UTF-8")).getValue("what_happened")
+            assertTrue(what, "problem=PHONE_NEVER_REACHED_CAR" in what)
+            assertTrue(what, "up=90000s" in what && "underruns=10000" in what)
+            assertTrue(what, what.startsWith(digest) || digest.startsWith("$what "))
+        }
+    }
+
     @Test fun shiroHotspotReportPreservesTheLastHandoffAndSessionRetriesInTheSmallQr() {
         val log = listOf(
             line(100_000, LogSource.CARLINK, "CarLink: start CARPLAY WIRELESS known=true #s7"),
@@ -573,6 +664,28 @@ class GitHubIssueReportTest {
         assertFalse(GitHubIssueReport.sentRecently(GitHubIssueReport.sameReportKey(otherProblem), key, now - hour, now))
         val newerLog = GitHubIssueReport.build(facts(log = listOf(line(1_000, LogSource.CARLINK, "SessionManager: ANDROID_AUTO failed #s7"))))
         assertTrue(GitHubIssueReport.sentRecently(GitHubIssueReport.sameReportKey(newerLog), key, now - hour, now))
+    }
+
+    @Test fun aMeasuredDriveFillsTheShiroQrEvenWithAnOlderFailureOfTheOtherEngine() {
+        val request = SessionRequest(Engine.CARPLAY, Transport.WIRELESS, "AA:BB", "iPhone")
+        val current = LastSession(SessionState.Active(request, WirelessPath.CAR_HOTSPOT, 1, SessionState.Phase.Connected),
+            now - 1_000, drive().session!!.metrics, stopped = true)
+        val previous = LastSession(SessionState.Failed(request.copy(engine = Engine.ANDROID_AUTO),
+            WirelessPath.WIFI_DIRECT, FailureReason.PHONE_DID_NOT_ANSWER, null), now - 60_000)
+        val sessions = IssueReporter.sessions(mapOf(Engine.CARPLAY to current, Engine.ANDROID_AUTO to previous), emptyList())
+        assertEquals(listOf(Engine.CARPLAY, Engine.ANDROID_AUTO), sessions.map { it.engine })
+        assertEquals("session stopped", sessions.first().detail)
+        assertEquals(7, sessions.first().sessionNumber)
+        val input = drive().copy(sessions = sessions)
+        val report = GitHubIssueReport.build(input, ReleaseRepo.SHIRO)
+        val fields = params(URLDecoder.decode(report.quickUrl.substringAfter("return_to="), "UTF-8"))
+        assertEquals("CarPlay", fields["projection"])
+        assertEquals("Wireless, car hotspot", fields["connection"])
+        assertEquals(GitHubIssueReport.digest(input), fields["what_happened"])
+        val detail = params(report.url).getValue("what_happened")
+        assertTrue(detail.contains("whether the picture froze"))
+        assertTrue(detail.contains("session stopped"))
+        assertFalse(detail.contains("phase Connected"))
     }
 
     @Test fun theFailedSessionFillsTheFormEvenWhenAnotherIsNewer() {

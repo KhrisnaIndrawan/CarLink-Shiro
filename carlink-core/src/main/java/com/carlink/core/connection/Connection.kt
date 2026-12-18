@@ -254,6 +254,7 @@ object Connection {
             worker = Executors.newSingleThreadExecutor { Thread(it, "carlink-session") },
             main = Handler(Looper.getMainLooper()),
             profiles = ConnectionProfiles.sharedPreferences(app),
+            collectProjectionMetrics = CarLinkCore.config.collectProjectionMetrics,
             startPerfSession = { Perf.experiments?.startSession { Perf.facts(app) } },
         )
     }

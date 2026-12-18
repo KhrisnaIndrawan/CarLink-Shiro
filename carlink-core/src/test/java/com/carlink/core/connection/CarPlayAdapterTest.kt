@@ -8,6 +8,7 @@ import com.carlink.core.core.Engine
 import com.carlink.core.core.Transport
 import com.carlink.core.settings.WirelessPath
 import com.shilapi.xcertplay.CarPlayHostIntegration.HostState
+import com.shilapi.xcertplay.media.HostAudio
 import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.WirelessStartupTimeline
@@ -79,6 +80,56 @@ class CarPlayAdapterTest {
 
     private val wirelessPlan = SessionPlan(Engine.CARPLAY, Transport.WIRELESS, WirelessPath.SAME_WIFI,
         phoneAddress = "AA:BB:CC:DD:EE:FF", phoneName = "iPhone")
+
+    @Test fun aLongDriveKeepsEarlyAudioEvidenceAndTheLastHotspotHandshakeAcrossLogRotation() {
+        var time = 0L
+        val metrics = ProjectionMetrics(7) { time }
+        val plan = wirelessPlan.copy(path = WirelessPath.CAR_HOTSPOT, metrics = metrics)
+        adapter.start(plan) { events += it }
+        try {
+            fun mark(at: Long, phase: WirelessStartupTimeline.Phase) {
+                time = at
+                hooks.milestones!!(phase)
+                idle()
+            }
+            mark(1_000, WirelessStartupTimeline.Phase.START_SESSION)
+            mark(1_200, WirelessStartupTimeline.Phase.PEER_MDNS)
+            mark(2_000, WirelessStartupTimeline.Phase.BRING_UP)
+            assertEquals(null, metrics.snapshot().hotspot)
+            mark(2_500, WirelessStartupTimeline.Phase.WIFI_CONFIG)
+            mark(3_000, WirelessStartupTimeline.Phase.START_SESSION)
+            mark(3_500, WirelessStartupTimeline.Phase.PEER_MDNS)
+            mark(3_700, WirelessStartupTimeline.Phase.PEER_ASSOCIATED)
+            mark(4_000, WirelessStartupTimeline.Phase.TCP_ACCEPTED)
+            assertEquals(ProjectionMetrics.Hotspot(2_500, 3_000, 3_500, 4_000), metrics.snapshot().hotspot)
+            assertEquals(null, metrics.snapshot().music)
+            val original = checkNotNull(HostAudio.onMediaWindow)
+            original(HostAudio.MediaWindow(1, 2, 178, 1, 0, 17, 1))
+            repeat(971) {
+                time += 5_000
+                original(HostAudio.MediaWindow(0, 0, 24, 0, 0, 36, 0))
+            }
+            assertEquals(ProjectionMetrics.Music(1, 2, 178, 1, 0, 36, 1), metrics.snapshot().music)
+            assertEquals(ProjectionMetrics.OutputSample(4_000, ProjectionMetrics.Music(1, 2, 178, 1, 0, 17, 1)),
+                metrics.snapshot().outputSample)
+            adapter.stop {}
+            hooks.finishTeardown(); idle()
+            assertEquals(null, HostAudio.onMediaWindow)
+            val next = ProjectionMetrics(8) { time }
+            adapter.start(plan.copy(metrics = next)) {}
+            original(HostAudio.MediaWindow(2, 0, 99, 0, 1, 10, 0))
+            assertEquals(null, next.snapshot().music)
+            checkNotNull(HostAudio.onMediaWindow)(HostAudio.MediaWindow(0, 0, 20, 0, 0, 30, 0))
+            assertEquals(ProjectionMetrics.Music(0, 0, 20, 0, 0, 30, 0), next.snapshot().music)
+            assertEquals(null, next.snapshot().outputSample)
+            assertEquals(3L, metrics.snapshot().music?.underruns)
+            assertEquals(time, metrics.snapshot().outputSample?.endMs)
+            assertEquals(99L, metrics.snapshot().outputSample?.music?.maxGapMs)
+        } finally {
+            adapter.stop {}
+            hooks.finishTeardown(); idle()
+        }
+    }
 
     @Test fun startSelectsThePhoneAndOpensTheHost() {
         adapter.start(wirelessPlan) { events += it }

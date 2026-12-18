@@ -5,6 +5,13 @@
     <!-- ===== Diagnostics ===== -->
     <string name="carlink_diag_title">Diagnostics</string>
     <string name="carlink_diag_live_session">Live session</string>
+    <string name="carlink_diag_last_session">Last session</string>
+    <string name="carlink_diag_connected_total">Total connected time  %1$s</string>
+    <string name="carlink_diag_picture_stats">First picture  %1$s  ·  Startup retries  %2$d</string>
+    <string name="carlink_diag_recovery_stats">Drops  %1$d  ·  Reconnects  %2$d</string>
+    <string name="carlink_diag_music">Music playback</string>
+    <string name="carlink_diag_music_output">Underruns  %1$d  ·  Rebuffers  %2$d</string>
+    <string name="carlink_diag_music_packets">Late drops  %1$d  ·  Longest packet gap  %2$d ms</string>
     <string name="carlink_diag_checks">Checks</string>
 
     <!-- Live session -->

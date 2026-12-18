@@ -66,6 +66,8 @@ class CarLinkConfig(
     val accessoryName: String,
     val host: CarLinkHost,
     val waitingView: ((Context) -> View)? = null,
+    /** Keep session counters for driver-reviewed diagnostics. */
+    val collectProjectionMetrics: Boolean = false,
 )
 
 /**

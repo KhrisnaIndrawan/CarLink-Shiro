@@ -172,6 +172,7 @@ class SessionManager(
     private val profiles: ConnectionProfiles = ConnectionProfiles(),
     /** Monotonic time for phase durations and deadlines. */
     private val clock: () -> Long = SystemClock::uptimeMillis,
+    private val collectProjectionMetrics: Boolean = false,
     /** Decides the performance experiments for a new connection request (docs/perf/LEDGER.md); once per request. */
     private val startPerfSession: () -> Unit = {},
 ) {
@@ -285,6 +286,12 @@ class SessionManager(
 
     /** carlink.log tags each session's lines `#s<n>`. */
     private var sessionId = 0
+    /** The current request, including its final renderer samples after a normal stop. */
+    var metrics: ProjectionMetrics? = null
+        private set
+    /** Home can be recreated between disconnecting and opening Diagnostics. Never keep a USB intent here. */
+    var stoppedProjection: SessionState? = null
+        private set
     /** The engine attempt that currently reports; its events alone count. */
     private var attempt: Attempt? = null
     private var nextAttemptId = 0
@@ -311,7 +318,8 @@ class SessionManager(
     private var lastFailedAt = Long.MIN_VALUE / 2
 
     /** A minute of working projection starts a fresh recovery budget after a later drop. */
-    private fun recordProjectionLoss() {
+    private fun recordProjectionLoss(planned: Boolean = false) {
+        metrics?.endSegment(dropped = !planned)
         if (connectedSince?.let { clock() - it >= 60_000L } == true) {
             wirelessRecoveryCount = 0
             recoveries.clear()
@@ -834,6 +842,14 @@ class SessionManager(
     }
 
     private fun stopSession(driver: Boolean) {
+        metrics?.endSegment(dropped = false)
+        if (metrics != null) {
+            when (val last = _state.value) {
+                is SessionState.Active -> stoppedProjection = last.copy(request = last.request.copy(usbAttach = null))
+                is SessionState.Failed -> stoppedProjection = last.copy(request = last.request.copy(usbAttach = null))
+                else -> Unit
+            }
+        }
         wirelessRecovery?.let(main::removeCallbacks)
         wirelessRecovery = null
         connectedSince = null
@@ -887,6 +903,8 @@ class SessionManager(
         usbLeftWhileProjecting = false
         returnedUsbAttach = null
         stop()
+        stoppedProjection = null
+        metrics = if (collectProjectionMetrics) ProjectionMetrics(sessionId, clock) else null
         recoveries.clear()
         everConnected = false
         phoneAnswered = false
@@ -985,7 +1003,7 @@ class SessionManager(
         // started the same blocked session again, several times a second (issue #20).
         if (warm) warmUp(request)
         val plan = SessionPlan(request.engine, request.transport, path, request.phoneAddress, request.phoneName,
-            request.usbAttach, attempt = index + 1, selfMode = request.selfMode)
+            request.usbAttach, attempt = index + 1, selfMode = request.selfMode, metrics = metrics)
         _state.value = SessionState.Active(request, path, index + 1, phase, notice)
         running = request.engine
         environment.onEngaged(request.engine)
@@ -1016,6 +1034,7 @@ class SessionManager(
                         note("switching from ${switch.switchedFrom}: allowing at least ${SwitchJoinPolicy.FLOOR_MILLIS / 1000} s for the phone to move networks")
                     }
                     environment.onStarting(plan.path)
+                    plan.metrics?.beginAttempt()
                     adapters.getValue(plan.engine).start(if (switch.switchedFrom != null) plan.copy(joinGraceMillis = switch.deadlineMillis) else plan) { event -> main.post { onEvent(a, event) } }
                     armWatchdog()
                 }
@@ -1047,8 +1066,9 @@ class SessionManager(
             }
             is AdapterEvent.Retrying -> {
                 val now = clock()
+                if (event.signal != CarPlayRetrySignal.DISPLAY_CHANGE) metrics?.engineRetry()
                 if (current.phase == SessionState.Phase.Connected) {
-                    recordProjectionLoss()
+                    recordProjectionLoss(planned = event.signal == CarPlayRetrySignal.DISPLAY_CHANGE)
                     // The picture was lost and the engine reconnects: a new wait, with fresh deadlines.
                     a.startedAt = now
                     a.totalFired = false
@@ -1080,6 +1100,7 @@ class SessionManager(
                 everConnected = true
                 phoneAnswered = false
                 if (connectedSince == null) connectedSince = now
+                metrics?.connected(now)
                 note("${plan.engine} connected on ${where(plan.path, plan.selfMode)} in $took ms")
                 if (plan.path != null && request.phoneAddress != null) {
                     environment.rememberWorkingPath(plan.engine, request.phoneAddress, plan.path)
@@ -1356,7 +1377,7 @@ class SessionManager(
 
     /** Stops [a]'s engine and starts path [index] (the same one, or the next) once it has stopped. */
     private fun replaceAttempt(a: Attempt, index: Int, phase: SessionState.Phase, notice: Notice?, networkSuspect: Boolean = true) {
-        recordProjectionLoss()
+        recordProjectionLoss(planned = phase == SessionState.Phase.Starting)
         endAttempt()
         val current = _state.value as? SessionState.Active ?: return
         _state.value = current.copy(phase = phase, notice = notice)
