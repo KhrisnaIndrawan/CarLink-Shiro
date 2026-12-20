@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">CarLink Shiro Release</string>
+    <string name="app_name">Carlink Shiro</string>
     <string name="carlink_report_title">Report to CarLink Shiro</string>
     <string name="carlink_report_intro">Review this report for KhrisnaIndrawan/CarLink-Shiro. Opening the link here or on your phone shares these fields with GitHub. Only Submit publishes the issue.</string>
     <string name="carlink_report_public">Anyone can read public issues. Check for names, network details and other private information before submitting.</string>

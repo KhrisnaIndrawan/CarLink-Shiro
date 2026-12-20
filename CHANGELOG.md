@@ -4,6 +4,12 @@ CarLink's releases, newest first. Versions follow `major.minor.patch`; each one 
 [GitHub](https://github.com/F-e-n-y-x/CarLink/releases) with its APK. The text under each version
 is what the in-app update popup shows.
 
+## CarLink Shiro 1.0.28
+
+- Wireless CarPlay now allows more time for a second connection to the car hotspot
+  when previous quick connections shortened the overall timeout.
+- The launcher and Android app settings now show **Carlink Shiro**.
+
 ## CarLink Shiro 1.0.27
 
 - Android Auto now shares song details with the head unit's music widget by default.

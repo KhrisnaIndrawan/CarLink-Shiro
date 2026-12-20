@@ -360,12 +360,19 @@ class SessionManager(
         var expiries = 0
         var hinted = false
         var totalFired = false
+        var hotspotTcpRetried = false
         var phoneSilent = false
         var connectedOnce = false
         /** The engine's screen waits for CarLink to come to front ([AdapterEvent.HostDeferred]): the phone was not asked yet. */
         var hostDeferred = false
         /** The engine's last progress or retry report: its dial may have just started. */
         var engineMovedAt = now
+
+        fun restartClock(now: Long) {
+            startedAt = now
+            totalFired = false
+            hotspotTcpRetried = false
+        }
     }
 
     /**
@@ -1058,8 +1065,7 @@ class SessionManager(
                 else {
                     // The attempt's clock starts when the screen opens, not when it was asked to.
                     val now = clock()
-                    a.startedAt = now
-                    a.totalFired = false
+                    a.restartClock(now)
                     enterStage(a, a.stage, now)
                     armWatchdog()
                 }
@@ -1070,12 +1076,11 @@ class SessionManager(
                 if (current.phase == SessionState.Phase.Connected) {
                     recordProjectionLoss(planned = event.signal == CarPlayRetrySignal.DISPLAY_CHANGE)
                     // The picture was lost and the engine reconnects: a new wait, with fresh deadlines.
-                    a.startedAt = now
-                    a.totalFired = false
+                    a.restartClock(now)
                     enterStage(a, ProgressStage.WAITING_FOR_PHONE, now)
                 } else if (a.joiningCarPlayHotspot && event.reason == FailureReason.PHONE_NEVER_REACHED_CAR) {
-                    // DiPlay already scheduled a retry after its TCP timeout. The previous join's
-                    // timer would otherwise tear it down during backoff. Keep the overall deadline.
+                    // Restart the join timer during DiPlay's backoff, keeping the original start time.
+                    a.hotspotTcpRetried = true
                     enterStage(a, a.stage, now)
                 }
                 val detail = event.detail ?: event.reason.retryText(plan.engine)
@@ -1241,7 +1246,13 @@ class SessionManager(
 
     private fun hintAfter(a: Attempt, deadline: Long) =
         moduleWait(a)?.takeIf { a.stage != ProgressStage.HANDSHAKE } ?: minOf(AdaptiveDeadlines.HINT_MILLIS, deadline)
-    private fun totalDeadline(a: Attempt) = profiles.deadline(a.request, a.plan.path, null)
+    private fun totalDeadline(a: Attempt): Long {
+        val learned = profiles.deadline(a.request, a.plan.path, null)
+        if (!a.hotspotTcpRetried) return learned
+        // A fast phone's 60 s deadline can expire halfway through its second 30 s TCP wait.
+        // Restore the normal wireless budget once. Further retries never move the deadline.
+        return maxOf(learned, AdaptiveDeadlines.bounds(null, a.request.transport).default)
+    }
 
     private fun armWatchdog() {
         main.removeCallbacks(watchdog)

@@ -293,7 +293,11 @@ discovery stays silent, Shiro waits 15 seconds from the later of the Wi-Fi
 reply and StartSession before asking again. Shiro requests at most one repeat
 per attempt. The engine caps all StartSession sends at three, including
 responses to the phone. Discovery and repeats share the original 30-second
-TCP timeout. The outer connection attempt keeps its 90-second limit.
+TCP timeout. A history of quick connections can shorten the overall wait to
+60 seconds. Starting with Shiro 1.0.28, if the engine retries after this TCP
+timeout, the overall wait returns to at least 90 seconds from the original
+start. A longer learned deadline stays in place, up to 120 seconds. Further
+retries cannot restart that clock.
 When that overall deadline expires while joining Wi-Fi or waiting for a picture,
 Shiro reports the stage reached. A Bluetooth error in older reports at about
 90 seconds could also result from repeated Wi-Fi timeouts.

@@ -1194,17 +1194,62 @@ class SessionManagerTest {
         assertEquals(SessionState.Phase.Connected, active(m).phase)
     }
 
-    @Test fun hotspotBackstopAfterRepeatedFirstTcpTimeoutsKeepsTheWifiDiagnosis() {
+    @Test fun fastHotspotHistoryDoesNotCutShortTheSecondWifiJoin() {
         paths = listOf(WirelessPath.CAR_HOTSPOT)
+        val request = SessionRequest(Engine.CARPLAY, Transport.WIRELESS, "AA:BB", "iPhone")
+        repeat(8) { profiles.recordSuccess(request, WirelessPath.CAR_HOTSPOT, 5_212) }
+        assertEquals(60_000L, profiles.deadline(request, WirelessPath.CAR_HOTSPOT, null))
+        val m = manager()
+        m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
+        advance(3_000)
+        carPlay.emit(AdapterEvent.Progress(2, 4, ProgressStage.HANDSHAKE)); idle()
+        advance(2_000)
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        advance(30_000)
+        carPlay.emit(AdapterEvent.Retrying(1, FailureReason.PHONE_NEVER_REACHED_CAR)); idle()
+        advance(2_000)
+        carPlay.emit(AdapterEvent.Progress(2, 4, ProgressStage.HANDSHAKE)); idle()
+        advance(4_557) // Match the latest Wi-Fi configuration offset in Shiro #8.
+        carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
+        advance(20_833)
+        assertTrue("second join still has time for the phone's first TCP", m.state.value is SessionState.Active)
+        carPlay.emit(AdapterEvent.Progress(4, 4, ProgressStage.STARTING_PROJECTION)); idle()
+        advance(2_000)
+        carPlay.emit(AdapterEvent.Connected); idle()
+        assertEquals(SessionState.Phase.Connected, active(m).phase)
+        assertEquals(1, starts.size)
+    }
+
+    @Test fun hotspotBackstopAfterRepeatedFirstTcpTimeoutsKeepsTheWifiDiagnosis() {
+        assertHotspotRetryDeadline(90_000)
+    }
+
+    @Test fun repeatedHotspotRetriesDoNotKeepExtendingAFastPhonesDeadline() {
+        assertHotspotRetryDeadline(90_000, previousSuccess = 5_212)
+    }
+
+    @Test fun hotspotRetryPreservesALongerLearnedDeadline() {
+        assertHotspotRetryDeadline(110_000, previousSuccess = 44_000)
+    }
+
+    private fun assertHotspotRetryDeadline(expected: Long, previousSuccess: Long? = null) {
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        if (previousSuccess != null) {
+            val request = SessionRequest(Engine.CARPLAY, Transport.WIRELESS, "AA:BB", "iPhone")
+            repeat(3) { profiles.recordSuccess(request, WirelessPath.CAR_HOTSPOT, previousSuccess) }
+        }
         val m = manager()
         m.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle()
         carPlay.emit(AdapterEvent.Progress(2, 4, ProgressStage.HANDSHAKE)); idle()
         carPlay.emit(AdapterEvent.Progress(3, 4, ProgressStage.JOINING_WIFI)); idle()
-        repeat(2) { retry ->
+        val retries = ((expected - 1) / 30_000).toInt()
+        repeat(retries) { retry ->
             advance(30_000)
             carPlay.emit(AdapterEvent.Retrying(retry + 1, FailureReason.PHONE_NEVER_REACHED_CAR)); idle()
         }
-        advance(30_500)
+        advance(expected - retries * 30_000L - 500)
+        assertTrue(m.state.value is SessionState.Active)
+        advance(1_000)
         val failed = m.state.value as SessionState.Failed
         assertEquals(ProgressStage.JOINING_WIFI, failed.stage)
         assertEquals(FailureReason.PHONE_NEVER_REACHED_CAR, failed.reason)
