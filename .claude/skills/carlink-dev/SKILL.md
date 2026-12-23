@@ -129,8 +129,12 @@ The hooks CarLink sets (where):
 | DiPlay `HostAudio` | `playbackPcm` (Sound levels), `microphonePcm`, `duckMediaForPrompts` (#83), `legacyStreamTypes` (Joying streams, `QzdHeadUnit.audioStreams`) | `CarPlaySettingsPolicy.apply` (also writes upstream's `call_media_output` for "Call audio plays as: Media") |
 | DiPlay `CarPlayHostIntegration` | `keyRemap`, `knobKeys` (learned wheel buttons, incl. navigation) | `CarPlaySettingsPolicy.apply` |
 | | `hostKey` (the learned CarLink controls wheel button opens the floating switcher, not CarPlay; asked by the CarPlay screen's key dispatch and by its media session's buttons; first drops a press the stereo also broadcast, `WheelKeyBroadcasts.duplicateOnCarPlay`) | `switcher/SwitcherController.install` |
+| | `requestSiri`, `answerCall`, `endCall` (calls: the stereo's voice intent, FYT MainServer's zLink keys, where they reach CarLink at all) | `connection/StereoVoiceKey`, `connection/FytZLinkBridge` |
+| | `keepSessionOnStereoBars` (FYT: a full window up to a fifth taller scales instead of reconnecting) | `CarPlayAdapter.install` |
 | DiPlay `CarPlayController` / `CarPlayHostIntegration` | `onPhonePlaying` / `pressPlay` (resume music, `connection/ResumeMusic`) | `CarPlayAdapter.install` |
 | DiPlay `WirelessStartupTimeline` | `milestoneListener` (wireless milestones as progress) | `CarPlayAdapter` |
+| DiPlay `CarPlayHostIntegration` | `sessionPicture` (Custom's per-session cut to what the decoder reports; the saved values stay the driver's, #126) | `CarPlaySettingsPolicy.apply` |
+| DiPlay `HostVideo` | `mainDecoderFailed` (decoder failures before the first frame → `FailureReason.PICTURE_DECODER`, #126) | `CarPlayAdapter` |
 | DiPlay `CarPlayController` | `openCarScreen` (the iPhone's car tile → Settings) | `CarLinkApplication.brandEngines` |
 | | `usbAttachAgeMillis` (default-grant wait counted from the attach, `detect/UsbAttachTimes`) | `CarPlayAdapter.install` |
 | | `resetWiredUsb` (one USB reset of a wired start stuck 8 s after the data paths, `connection/UsbReset`) | `CarPlayAdapter.install` |
@@ -184,9 +188,11 @@ it has its own `.sha256`, else the universal one. Do not publish or tag unless t
 
 `SmoothVideoHostLifecycleTest` (DiPlay) is a known flaky timing test: rerun when it is the only
 failure. Environment facts: the Gradle daemon needs JDK 25 (registered in
-`~/.gradle/gradle.properties`); the SDK is the writable overlay `~/android-sdk` (if the shell
-also exports `ANDROID_SDK_ROOT=/opt/android-sdk`, Gradle refuses to configure: run with
-`ANDROID_SDK_ROOT=$HOME/android-sdk`); CarPlay authentication files live only in
+`~/.gradle/gradle.properties`); the JDK and SDK live on the data drive (`/DATA/blue/toolchains/jdk-25`,
+`/DATA/blue/toolchains/android-sdk`, symlinked as `~/android-sdk`). Tool shells do not load the
+profile, so run `. /etc/profile.d/android-toolchain.sh && export PATH=/usr/bin:$PATH` before
+`dev.sh` or `gradlew` (it sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_SDK_ROOT` to the same
+path; never export a different `ANDROID_SDK_ROOT` by hand, Gradle refuses two SDK paths); CarPlay authentication files live only in
 `~/.carlink-private/offline-mfi/` and must never be committed (`.gitignore` blocks `*.pk8`,
 `*.p7b`).
 

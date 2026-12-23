@@ -234,8 +234,10 @@ data class SetupUi(
     val wirelessUnavailable: Boolean = false,
     /** Opened from Home's "Pair a phone" after setup: only the pairing step, without the wizard's frame. */
     val pairOnly: Boolean = false,
-    /** CarPlay's and Android Auto's interface size, offered on [SetupStep.DONE]. */
+    /** The connected phone's interface size (CarPlay's when none is known), offered on [SetupStep.DONE]. */
     val interfaceSize: InterfaceSize = InterfaceSize.MEDIUM,
+    /** The engine whose size alone the size step sets ([com.carlink.core.settings.UnifiedSettings.setupSizeEngineOnly]); null: both. */
+    val sizeEngineOnly: com.carlink.core.core.Engine? = null,
     /** Enabled vendor projection apps that take the phone first (ZLink, FYT's Car Link), by name. */
     val otherApps: List<String> = emptyList(),
     /** What this screen is in. */
@@ -254,6 +256,8 @@ data class SetupUi(
     val declined: Set<SetupItem> = emptySet(),
     /** Pairing has waited 60 s without a phone. */
     val noPhoneYet: Boolean = false,
+    /** One of [otherApps] is the stereo's zLink: Turn off pauses it with its own command instead of opening app info. */
+    val otherAppPausesZLink: Boolean = false,
 ) {
     /** The kind the pairing and connecting words use: what the phone is, else what the driver chose. */
     val kind: PhoneKind get() = phone?.kind?.takeIf { it != PhoneKind.UNKNOWN } ?: phoneKind ?: PhoneKind.UNKNOWN
@@ -293,7 +297,7 @@ interface SetupActions {
     fun otherPhone() {}
     /** The one-tap fix for the first connection's problem, as Home offers it (home/rememberProblemFix). */
     fun fix(problem: com.carlink.core.core.LinkProblem) {}
-    /** Android's app info of the first of [SetupUi.otherApps], to disable or stop it. */
+    /** Pauses the stereo's zLink ([SetupUi.otherAppPausesZLink]), else Android's app info of the first of [SetupUi.otherApps]. */
     fun openOtherApp() {}
     /** "Continue anyway" on the vendor-app warning. */
     fun continueAnyway() {}

@@ -1,6 +1,7 @@
 package com.carlink.core.settings
 
 import android.content.Context
+import com.carlink.core.core.Engine
 import com.shilapi.xcertplay.AirPlayPersistence
 
 /**
@@ -17,7 +18,10 @@ data class UnifiedSettings(
     val homeWifi: WifiDetails = WifiDetails(),
     val moreWifis: List<WifiDetails> = emptyList(),
     val picture: Picture = Picture.AUTOMATIC,
+    /** CarPlay's size. Each engine keeps its own: the same step rarely suits both phones on one screen (#97). */
     val interfaceSize: InterfaceSize = InterfaceSize.MEDIUM,
+    /** Android Auto's size; until it is saved once, the size both engines shared before. */
+    val androidAutoSize: InterfaceSize = InterfaceSize.MEDIUM,
     val dayNight: DayNight = DayNight.AUTOMATIC,
     /** Minutes after midnight, for [DayNight.SCHEDULE]. */
     val nightStartMinute: Int = 19 * 60,
@@ -47,7 +51,7 @@ data class UnifiedSettings(
     /** Software gain on the microphone sent to the phone ([AudioLevels.MIC_DB]). */
     val micGainDb: Int = 0,
     /**
-     * Android Auto's size, percent of its Automatic density, under [InterfaceSize.CUSTOM] while the Advanced
+     * Android Auto's size, percent of its Automatic density, with [androidAutoSize] [InterfaceSize.CUSTOM] while the Advanced
      * DPI stays Automatic (set from the switcher's Custom size). CarPlay's custom size is DiPlay's own width.
      */
     val customSizePercent: Int = 100,
@@ -62,7 +66,38 @@ data class UnifiedSettings(
     val evModel: com.carlink.core.ev.EvCarModel = com.carlink.core.ev.EvCarModel.AUTOMATIC,
     /** The charging inlets both phones are told about. */
     val chargingPlugs: com.carlink.core.ev.EvPlugs = com.carlink.core.ev.EvPlugs.CCS2_TYPE2,
-)
+) {
+    fun sizeOf(engine: Engine): InterfaceSize = if (engine == Engine.CARPLAY) interfaceSize else androidAutoSize
+
+    /** [size] for [engine] only; for both when no engine is known yet. */
+    fun withSize(engine: Engine?, size: InterfaceSize): UnifiedSettings = when (engine) {
+        Engine.CARPLAY -> copy(interfaceSize = size)
+        Engine.ANDROID_AUTO -> copy(androidAutoSize = size)
+        null -> copy(interfaceSize = size, androidAutoSize = size)
+    }
+
+    /**
+     * Setup's size step: the engine whose size alone it sets ([withSize]), or null when it sets both. Both
+     * while CarPlay's and Android Auto's sizes are the same preset, as on a fresh install, so the size chosen
+     * with one phone also fits the other. The connected [engine]'s only once they differ, or when they are
+     * Custom: two Custom sizes are separate Advanced values (a CarPlay width, Android Auto's dpi).
+     * No phone ([engine] null) sets both. Setup keeps the answer in a [SetupSizeScope], not on each tap.
+     */
+    fun setupSizeEngineOnly(engine: Engine?): Engine? =
+        engine.takeIf { interfaceSize != androidAutoSize || interfaceSize == InterfaceSize.CUSTOM }
+
+    /**
+     * Setup's size decision for [engine], the phone connected now. [previous] is kept while no phone is connected
+     * (a phone that drops and comes back) or the same one is: a tap that made the sizes equal must not make the
+     * next tap set both. Decided again only when a different phone connects (#182 review).
+     */
+    fun setupSizeScope(previous: SetupSizeScope?, engine: Engine?): SetupSizeScope =
+        if (previous != null && (engine == null || engine == previous.decidedFor)) previous
+        else SetupSizeScope(engine, setupSizeEngineOnly(engine))
+}
+
+/** Setup's size step: decided for [decidedFor] (null: no phone yet), it sets [engineOnly]'s size, or both when null. */
+data class SetupSizeScope(val decidedFor: Engine?, val engineOnly: Engine?)
 
 /** [security] is "OPEN" or "" (unknown); [lastUsed] is when a saved Same Wi-Fi network was last saved. */
 data class WifiDetails(val ssid: String = "", val password: String = "", val security: String = "", val lastUsed: Long = 0)
@@ -79,7 +114,7 @@ enum class InterfaceSize { SMALL, MEDIUM, LARGE, EXTRA_LARGE, CUSTOM }
 enum class DayNight { AUTOMATIC, DAY, NIGHT, SCHEDULE }
 
 /** CarPlay's music buffer: lower keeps sound in step with the picture, higher rides out Wi-Fi gaps. */
-enum class AudioDelay { LOW, NORMAL, HIGH }
+enum class AudioDelay { LOW, NORMAL, HIGH, VERY_HIGH }
 
 /** Main-process storage for [UnifiedSettings]. */
 class UnifiedSettingsStore(context: Context) {
@@ -97,6 +132,8 @@ class UnifiedSettingsStore(context: Context) {
         moreWifis = savedWifis.drop(1),
         picture = enumOr(prefs.getString("picture", null), Picture.AUTOMATIC),
         interfaceSize = enumOr(prefs.getString("interface_size", null), InterfaceSize.MEDIUM),
+        androidAutoSize = enumOr(prefs.getString("android_auto_size", null) ?: prefs.getString("interface_size", null),
+            InterfaceSize.MEDIUM),
         dayNight = enumOr(prefs.getString("day_night", null), DayNight.AUTOMATIC),
         nightStartMinute = prefs.getInt("night_start", 19 * 60),
         nightEndMinute = prefs.getInt("night_end", 7 * 60),
@@ -145,6 +182,7 @@ class UnifiedSettingsStore(context: Context) {
             .putString("home_wifis", SameWifiNetworks.encode(SameWifiNetworks.all(settings)))
             .putString("picture", settings.picture.name)
             .putString("interface_size", settings.interfaceSize.name)
+            .putString("android_auto_size", settings.androidAutoSize.name)
             .putString("day_night", settings.dayNight.name)
             .putInt("night_start", settings.nightStartMinute)
             .putInt("night_end", settings.nightEndMinute)

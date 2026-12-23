@@ -1004,11 +1004,12 @@ open class CarPlayHostActivity : ComponentActivity() {
             nightSchedule,
         )
         gestureFingerCount = AirPlayPersistence.loadSettingsGestureFingers(this)
-        displayScalePercent = AirPlayPersistence.loadDisplayScalePercent(this)
+        displayScalePercent = CarPlayHostIntegration.sessionPicture?.scalePercent // CarLink: #126 session cut
+            ?: AirPlayPersistence.loadDisplayScalePercent(this)
         displayScaleTenths = CarPlayDisplayScale.sanitize((displayScalePercent + 5) / 10)
         // Size is now chosen only through CarPlaySize; ignore the canvas scale older builds stored.
         uiScalePercent = CarPlayUiScale.DEFAULT
-        hevcEnabled = AirPlayPersistence.loadHevcEnabled(this)
+        hevcEnabled = CarPlayHostIntegration.sessionPicture?.hevc ?: AirPlayPersistence.loadHevcEnabled(this) // CarLink
         hevcSoftwareDecoderEnabled =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 AirPlayPersistence.loadHevcSoftwareDecoderEnabled(this)
@@ -1021,7 +1022,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         manufacturer = AirPlayPersistence.loadManufacturer(this)
         model = AirPlayPersistence.loadModel(this)
         oemLabel = AirPlayPersistence.loadOemLabel(this)
-        fps = AirPlayPersistence.loadFps(this)
+        fps = CarPlayHostIntegration.sessionPicture?.fps ?: AirPlayPersistence.loadFps(this) // CarLink
         widthPhysicalMm = AirPlayPersistence.loadWidthPhysicalMm(this)
         physicalSizeBasis = AirPlayPersistence.loadPhysicalSizeBasis(this)
         AirPlayPersistence.loadMaximumDetectedDisplay(this).let { (width, height) ->
@@ -1303,7 +1304,8 @@ open class CarPlayHostActivity : ComponentActivity() {
         AppAppearanceRuntime.publishHost(this, darkMode)
         refreshAppAppearance()
         if (!menuOpen) {
-            displayScalePercent = AirPlayPersistence.loadDisplayScalePercent(this)
+            displayScalePercent = CarPlayHostIntegration.sessionPicture?.scalePercent // CarLink
+                ?: AirPlayPersistence.loadDisplayScalePercent(this)
             displayScaleTenths = CarPlayDisplayScale.sanitize((displayScalePercent + 5) / 10)
             updateResolutionMenu()
         }
@@ -3683,11 +3685,12 @@ open class CarPlayHostActivity : ComponentActivity() {
         AirPlayPersistence.saveAutoStartOnBoot(this, autoStartOnBoot)
         AirPlayPersistence.saveAdvancedAudioChannelMapping(this, advancedAudioChannelMapping)
         AirPlayPersistence.saveDisplayScaleTenths(this, displayScaleTenths)
-        AirPlayPersistence.saveDisplayScalePercent(this, displayScalePercent)
-        AirPlayPersistence.saveFps(this, fps)
+        val sessionCut = CarPlayHostIntegration.sessionPicture // CarLink: #126 a session cut is never saved as the driver's values
+        if (sessionCut?.scalePercent == null) AirPlayPersistence.saveDisplayScalePercent(this, displayScalePercent) // CarLink: #126
+        if (sessionCut?.fps == null) AirPlayPersistence.saveFps(this, fps) // CarLink: #126
         AirPlayPersistence.saveWidthPhysicalMm(this, widthPhysicalMm)
         AirPlayPersistence.savePhysicalSizeBasis(this, physicalSizeBasis)
-        AirPlayPersistence.saveHevcEnabled(this, hevcEnabled)
+        if (sessionCut?.hevc == null) AirPlayPersistence.saveHevcEnabled(this, hevcEnabled) // CarLink: #126
         AirPlayPersistence.saveHevcSoftwareDecoderEnabled(this, hevcSoftwareDecoderEnabled)
         AirPlayPersistence.saveManufacturer(this, manufacturer)
         AirPlayPersistence.saveModel(this, model)
@@ -5532,11 +5535,12 @@ open class CarPlayHostActivity : ComponentActivity() {
         )
     }
 
-    private fun createMediaEngine(sink: AndroidMediaSink): CarPlayMediaEngine =
+    private fun createMediaEngine(sink: AndroidMediaSink, wireless: Boolean): CarPlayMediaEngine = // CarLink: wireless
         CarPlayMediaEngine(
             sink = sink,
             microphoneEnabled = microphoneAvailable,
             audioCaptureDirectory = audioCaptureDirectory(),
+            resendLostMusic = wireless, // CarLink: #97
         )
 
     private fun createSessionListener(controllerGeneration: Int): AirPlaySessionListener =
@@ -5895,7 +5899,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         sink = renderer
         currentSurface?.let(::attachSurface)
         MapMirrors.reapply()
-        val media = createMediaEngine(renderer)
+        val media = createMediaEngine(renderer, wireless = config.transport == CarPlayTransport.WIRELESS) // CarLink: wireless
         val pairings = AirPlayPersistence.loadPairings(this) { id, key ->
             AirPlayPersistence.savePairing(this, id, key)
         }
@@ -6090,8 +6094,9 @@ open class CarPlayHostActivity : ComponentActivity() {
             appendLog(message)
             Log.i(TAG, message)
             videoView?.let { updateVideoLayout(it.width, it.height) }
-        } else if (display != null && !layoutChanged &&
-            size.width <= display.windowWidth && size.height <= display.windowHeight) {
+        } else if (display != null && !layoutChanged && size.width <= display.windowWidth &&
+            (size.height <= display.windowHeight || CarPlayHostIntegration.keepSessionOnStereoBars && // CarLink: FYT bars
+                fullWindowGrewByStereoBars(display, size.height, sharedWindowPlace() != null))) {
             // Keep camera shrink/restore cycles within the original window connected. If the
             // session started in a camera window, growth beyond it needs a full-size canvas.
             val message = "Display changed ${previous.width}x${previous.height} -> ${size.width}x${size.height}; " +
@@ -7503,6 +7508,15 @@ internal fun statusBarHiddenByAnotherWindow(display: CarPlaySessionDisplay, widt
     statusBarShown: Boolean?): Boolean =
     !display.hideTopBar && display.statusBarShown == true && statusBarShown == false &&
         width == display.windowWidth && height > display.windowHeight
+
+/**
+ * CarLink (from the j0hann3sk/CarLink-ZLINK_fix fork): FYT stereos show or hide their own bars when the driver
+ * comes back from the stereo's home screen, so a full window grows by up to ~15 % in height and a running session
+ * was torn down. Where the host sets [CarPlayHostIntegration.keepSessionOnStereoBars], such a window keeps the
+ * session and scales. A window shared with another app, or one more than a fifth taller, still reconnects.
+ */
+internal fun fullWindowGrewByStereoBars(display: CarPlaySessionDisplay, height: Int, sharedWindow: Boolean): Boolean =
+    !sharedWindow && height > display.windowHeight && height * 5L <= display.windowHeight * 6L
 
 /** Process-local hand-off for keeping the CarPlay session alive while no Activity is visible. */
 internal object CarPlayBackgroundSession {

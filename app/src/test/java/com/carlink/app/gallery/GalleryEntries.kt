@@ -87,6 +87,11 @@ private fun homeEntries(): List<GalleryEntry> = with(HomeFakes) { listOf(
         HomeContent(ui(phones = listOf(iphone, pixel), network = NetworkPreview(com.carlink.core.settings.WirelessPath.WIFI_DIRECT, ssid = null)),
             actions)
     },
+    // After setup: the floating button is on but "Display over other apps" was skipped (ui/home/OverlayAsk).
+    home("ready-overlay-ask") {
+        HomeContent(ui(phones = listOf(iphone, pixel), network = NetworkPreview(com.carlink.core.settings.WirelessPath.WIFI_DIRECT, ssid = null))
+            .copy(overlayAsk = true), actions)
+    },
     // Live steps with core's timings, on step 3 (joining Wi-Fi).
     home("connecting-steps") {
         HomeContent(ui(link = connecting(3), phones = listOf(iphoneConnected, pixel),
@@ -338,7 +343,7 @@ private fun settingsEntries(): List<GalleryEntry> = listOf(
         SettingsContent(settingsPreviewUi(paused = true), SettingsPreviewActions, onBack = {},
             startCategory = SettingsCategory.CONNECTION)
     },
-    // A ZLink-type app found: the way to turn it off sits on Connection.
+    // A Shiro unit with its ZLink management row.
     GalleryEntry("settings", "connection-other-app") {
         val zLink = ZLinkControl.App(ZLinkControl.Target.ZLINK, ZLinkControl.State.DEFAULT_ON, 1L, 1L, owner = true)
         SettingsContent(settingsPreviewUi().copy(zLinkApps = listOf(zLink)), SettingsPreviewActions, onBack = {},

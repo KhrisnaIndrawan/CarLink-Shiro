@@ -198,6 +198,19 @@ class SessionManager(
          */
         fun recheckStereo(engine: Engine, changed: () -> Unit) {}
 
+        /**
+         * Calls [changed] (any thread) whenever a Wi-Fi or Ethernet network comes up or its
+         * addresses change, until the returned call stops watching (#144).
+         */
+        fun watchNetworks(changed: () -> Unit): () -> Unit = {}
+
+        /**
+         * [request] on [path] runs over this screen's Wi-Fi client, so Wi-Fi going off ends it (#167).
+         * Not the car hotspot (the client goes off while the hotspot is up, #32) nor CarPlay's Same Wi-Fi over Ethernet (#87).
+         */
+        fun needsWifiClient(request: SessionRequest, path: WirelessPath?): Boolean =
+            DevicePreflight.needsWifiClient(request, path, sameWifiWired = false)
+
         /** Problems that prevent [request] on [path] (pre-flight; does not open anything). */
         fun preflight(request: SessionRequest, path: WirelessPath?): List<Problem>
         /** Wireless paths to try for [request], in order (see [WirelessPolicy]). */
@@ -235,6 +248,23 @@ class SessionManager(
         fun screenOn(): Boolean = true
         /** Called when an engine becomes engaged or none is (DiAuto's key receivers follow this). */
         fun onEngaged(engine: Engine?)
+        /**
+         * [engine]'s session reached its picture ([AdapterEvent.Connected]), so its audio can play: the
+         * stereo's audio source is claimed here, not at [onEngaged] (#126). Released by [onEngaged] (null).
+         */
+        fun onConnected(engine: Engine) {}
+        /**
+         * No projection from before this process's start remains: none was kept at start-up (none ran,
+         * or each orphan was stopped or idle), or the kept one was stopped or has ended. What a session
+         * of the previous process left claimed can be given back (#126).
+         */
+        fun onNoProjectionLeft() {}
+        /**
+         * [engine] stopped for a wireless recovery pause; the session goes on and reconnects. Like
+         * [onEngaged] (null), except the stereo's audio source stays claimed, so its radio does not play
+         * for the pause and then cut out again (#126).
+         */
+        fun onRecoveryPause(engine: Engine) = onEngaged(null)
         /** An attempt is about to start on [path] (null: USB): WifiDirectCrashGuard marks a Wi-Fi Direct one. */
         fun onStarting(path: WirelessPath?) {}
         fun log(message: String)
@@ -301,6 +331,8 @@ class SessionManager(
     private var everConnected = false
     /** The phone connected back (handshake or later) in the current request since its last picture (#109). */
     private var phoneAnswered = false
+    /** The module phone that answered the current request (its key and name); shown through its restarts too. */
+    private var answered: Pair<String, String?>? = null
     /** [AdapterEvent.Stalled] restarts used by the current request ([MAX_QUICK_RETRIES]). */
     private var quickRetries = 0
     /** Automatic restarts of a wireless Android Auto link that had worked ([MAX_WIRELESS_RECOVERIES]). */
@@ -316,6 +348,17 @@ class SessionManager(
     private var wirelessRecovery: Runnable? = null
     /** When the last session failed for good ([QUIET_AFTER_FAILURE_MILLIS]). */
     private var lastFailedAt = Long.MIN_VALUE / 2
+    /** Stops watching for a network while a start is blocked on one ([watchForNetwork]); null when not watching. */
+    private var networkWatch: (() -> Unit)? = null
+    private var networkRecheck: Runnable? = null
+    /** When Wi-Fi was reported going off ([onWifiOff]); null while it is on. */
+    private var wifiOffAt: Long? = null
+    /** The wireless request held while Wi-Fi is off (#167); it starts again at attempt 1 when Wi-Fi is back. */
+    private var wifiHold: SessionRequest? = null
+    private val networkWaitOver = Runnable {
+        if (networkWatch != null) note("no network came within ${NETWORK_WAIT_MILLIS / 1000} s; no longer watching")
+        unwatchNetwork()
+    }
 
     /** A minute of working projection starts a fresh recovery budget after a later drop. */
     private fun recordProjectionLoss(planned: Boolean = false) {
@@ -367,6 +410,10 @@ class SessionManager(
         var hostDeferred = false
         /** The engine's last progress or retry report: its dial may have just started. */
         var engineMovedAt = now
+        /** CarPlay video decoder failures before the first frame ([AdapterEvent.PictureDecoderFailed], #126). */
+        var decoderFailures = 0
+        /** The decoder failed again and again without a frame: the picture, not the link, is why none came. */
+        val decoderBroken: Boolean get() = !connectedOnce && decoderFailures >= DECODER_FAILURES
 
         fun restartClock(now: Long) {
             startedAt = now
@@ -408,7 +455,14 @@ class SessionManager(
         // restarted) is stopped: the driver must always see what runs (DA§10.6.1).
         // One still showing a picture is the driver's projection, outliving a main process the
         // system killed on a small stereo: it is kept, not cut off mid-drive (lifecycle audit #1).
-        adapters.values.filter { it.hasSession() }.forEach { adapter ->
+        val orphans = adapters.values.filter { it.hasSession() }
+        var undecided = orphans.size
+        // #126: once no kept projection plays, what the previous process left claimed is given back;
+        // not while a session already started (it took the kept engine over): its own end does that.
+        fun noProjectionLeft() { if (keptOrphan == null && running == null && !_state.value.isActive) environment.onNoProjectionLeft() }
+        fun decided() { if (--undecided == 0) noProjectionLeft() }
+        if (orphans.isEmpty()) main.post { noProjectionLeft() }
+        orphans.forEach { adapter ->
             stopping++
             orphanChecks++
             adapter.whenOrphanKnown { projecting ->
@@ -425,6 +479,7 @@ class SessionManager(
                         note("stopping an orphaned ${adapter.engine} session")
                         adapter.stop { stopping--; drainAfterStop() }
                     }
+                    decided()
                 }
             }
         }
@@ -646,6 +701,7 @@ class SessionManager(
      * Bluetooth wake, plus: only from idle, at most once per [HOME_AUTO_START_COOLDOWN_MILLIS].
      */
     fun onHomeShown(address: String?, kind: PhoneKind?, phoneName: String?) {
+        keptProjectionEnded()
         val engine = kind?.engine ?: return
         if (address == null) return
         if (waitsForOrphanCheck("Home shown") { onHomeShown(address, kind, phoneName) }) return
@@ -670,6 +726,20 @@ class SessionManager(
         }
     }
 
+    /**
+     * A projection kept at start-up reports no event when it ends (the driver ended it on the phone):
+     * Home coming back is when that is noticed, and what it held is given back (#126).
+     */
+    private fun keptProjectionEnded() {
+        val kept = keptOrphan ?: return
+        // A session runs (or pauses to recover): its own end gives the source back, not this.
+        if (running != null || _state.value.isActive) return
+        if (adapters.getValue(kept).hasSession()) return
+        keptOrphan = null
+        note("the $kept session kept from before this process restarted has ended")
+        environment.onNoProjectionLeft()
+    }
+
     private val _pendingChoice = MutableStateFlow<List<PhoneOption>?>(null)
 
     /** Phones of both kinds could connect: Home asks the driver which one (PhoneChoice). */
@@ -680,6 +750,7 @@ class SessionManager(
      * as in [onHomeShown]; an iPhone and an Android phone both in reach make Home ask instead.
      */
     fun onHomeShown(options: List<PhoneOption>, lastPhone: String?) {
+        keptProjectionEnded()
         val now = SystemClock.uptimeMillis()
         if (!environment.autoConnectBluetooth || environment.autoConnectPaused || _state.value !is SessionState.Idle) return
         if (waitsForOrphanCheck("Home shown") { onHomeShown(options, lastPhone) }) return
@@ -848,6 +919,77 @@ class SessionManager(
         return true
     }
 
+    /**
+     * Wi-Fi went off (FYT stereos switch Wi-Fi and Wi-Fi Direct off at ACC off, #167). A wireless
+     * session, or its recovery, cannot work until it is back: it is held as blocked on
+     * [Problem.WIFI_OFF] with no failure counted, instead of the engine burning its retries on a
+     * dead radio and carrying the last one through the stereo's sleep. A drop the engine reported
+     * as a failure at most [RADIOS_OFF_WINDOW_MILLIS] before this is the same radios-off. Only a
+     * path on the Wi-Fi client is held ([Environment.needsWifiClient]): both engines switch the
+     * car hotspot on during a start, which turns the client off. USB and self mode are not touched.
+     */
+    fun onWifiOff() {
+        if (wifiOffAt == null) wifiOffAt = clock()
+        val (request, path) = when (val s = _state.value) {
+            is SessionState.Active -> (attempt?.request ?: s.request) to (attempt?.plan?.path ?: s.path)
+            is SessionState.Failed ->
+                if (clock() - lastFailedAt <= RADIOS_OFF_WINDOW_MILLIS) s.request to s.path else return
+            else -> return
+        }
+        if (request.transport != Transport.WIRELESS || request.selfMode || !environment.needsWifiClient(request, path)) return
+        holdForWifi(request)
+    }
+
+    /**
+     * Wi-Fi is on again: a session held by [onWifiOff] starts again at attempt 1 on a fresh path once
+     * the radio settled ([NETWORK_SETTLE_MILLIS]); anything else blocked checks again at once.
+     */
+    fun onWifiOn() {
+        wifiOffAt = null
+        val held = wifiHold
+        if (held == null || (_state.value as? SessionState.Blocked)?.request !== held) return onSettingsChanged()
+        note("Wi-Fi is back; starting the held ${held.engine} session again")
+        networkRecheck?.let(main::removeCallbacks)
+        val holdToken = token
+        val resume = Runnable {
+            networkRecheck = null
+            if (holdToken != token || wifiHold !== held || wifiOffAt != null || environment.autoConnectPaused) return@Runnable
+            begin(held, pathsFor(held), index = 0, token, warm = true)
+        }
+        networkRecheck = resume
+        main.postDelayed(resume, NETWORK_SETTLE_MILLIS)
+    }
+
+    private fun holdForWifi(request: SessionRequest) {
+        note("Wi-Fi went off during the ${request.engine} session; holding it until Wi-Fi is back (not a failure)")
+        metrics?.endSegment(dropped = false)
+        sessionId++ // the restart is a new session in the log
+        metrics = if (collectProjectionMetrics) ProjectionMetrics(sessionId, clock) else null
+        hotspotTriedFor = null // and gets its own automatic switch-on of the car hotspot
+        unwatchNetwork()
+        wirelessRecovery?.let(main::removeCallbacks)
+        wirelessRecovery = null
+        connectedSince = null
+        token++
+        val groupUp = attempt?.plan?.path == WirelessPath.WIFI_DIRECT
+        endAttempt()
+        val engine = running
+        running = null
+        environment.onEngaged(null)
+        if (engine != null) stopEngine(engine, groupUp = groupUp)
+        // Not a failure: no quiet time after it, and the restart is a fresh request (attempt 1, full budgets).
+        lastFailedAt = Long.MIN_VALUE / 2
+        recoveries.clear()
+        everConnected = false
+        phoneAnswered = false
+        answered = null
+        quickRetries = 0
+        wirelessRecoveryCount = 0
+        wifiHold = request
+        _state.value = SessionState.Blocked(request, listOf(Problem.WIFI_OFF))
+        watchForNetwork(request, pathsFor(request), 0, token)
+    }
+
     private fun stopSession(driver: Boolean) {
         metrics?.endSegment(dropped = false)
         if (metrics != null) {
@@ -857,6 +999,8 @@ class SessionManager(
                 else -> Unit
             }
         }
+        wifiHold = null
+        unwatchNetwork()
         wirelessRecovery?.let(main::removeCallbacks)
         wirelessRecovery = null
         connectedSince = null
@@ -873,8 +1017,12 @@ class SessionManager(
         main.removeCallbacks(usbGoneCheck)
         val engine = running
         _state.value = SessionState.Idle
-        keptOrphan?.takeIf { it != engine }?.let { stopEngine(it) } // else the adapter refuses the next start
-        keptOrphan = null
+        keptOrphan?.let { kept ->
+            if (kept != engine) stopEngine(kept) // else the adapter refuses the next start
+            keptOrphan = null
+            // #126: what it held is given back; a running session's engine gives it back below.
+            if (engine == null) environment.onNoProjectionLeft()
+        }
         if (engine != null) {
             running = null
             environment.onEngaged(null)
@@ -915,6 +1063,7 @@ class SessionManager(
         recoveries.clear()
         everConnected = false
         phoneAnswered = false
+        answered = null
         quickRetries = 0
         wirelessRecoveryCount = 0
         // Before any engine, warm-up or path: a wireless start cannot work on this stereo.
@@ -930,12 +1079,7 @@ class SessionManager(
         // CarLink perf: the experiments (and the A/B arm) are decided here, once per connection
         // request, and kept across retries, recoveries and path fall-backs of that request.
         decidePerfExperiments()
-        val paths = if (request.transport == Transport.WIRELESS && !request.selfMode) {
-            val policy = environment.wirelessPaths(request)
-            profiles.rankPaths(request, policy).also {
-                if (it != policy) note("wireless paths $policy re-ordered by this phone's record: $it")
-            }
-        } else listOf(null)
+        val paths = pathsFor(request)
         // A kept Android Auto group (grace after Disconnect) is released before any start that does not
         // reuse it, and before the preflight: it hides the joined Wi-Fi (Same Wi-Fi blocked, tablet
         // 2026-12-01) and CarPlay's Wi-Fi Direct would find the radio taken.
@@ -947,6 +1091,15 @@ class SessionManager(
         if (releasing) whenEnginesStopped { if (startToken == token) begin(request, paths, index = 0, startToken, warm = true) }
         else begin(request, paths, index = 0, startToken, warm = true)
     }
+
+    /** The paths to try for [request] in order: the policy's, re-ordered by this phone's record; USB and self mode have one, null. */
+    private fun pathsFor(request: SessionRequest): List<WirelessPath?> =
+        if (request.transport == Transport.WIRELESS && !request.selfMode) {
+            val policy = environment.wirelessPaths(request)
+            profiles.rankPaths(request, policy).also {
+                if (it != policy) note("wireless paths $policy re-ordered by this phone's record: $it")
+            }
+        } else listOf(null)
 
     /**
      * Pages an iPhone over Bluetooth from the moment wireless CarPlay is chosen (RELIABILITY_AUDIT
@@ -961,6 +1114,15 @@ class SessionManager(
         }
         if (began) note("paging the iPhone over Bluetooth while CarPlay starts")
     }
+
+    /**
+     * [request] as the screens show it while the session is [SessionState.Active]: as the phone that answered.
+     * This attempt and its restarts still dial what was asked for, and a failure names that phone again. Only
+     * [retry] during an active session starts with the phone shown.
+     */
+    private fun shown(request: SessionRequest) = answered?.let { (key, name) ->
+        request.copy(phoneAddress = key, phoneName = name ?: request.phoneName)
+    } ?: request
 
     private fun begin(
         request: SessionRequest,
@@ -977,7 +1139,7 @@ class SessionManager(
         // Direct group is removed (tablet 2026-12-01: the station never left "Home"): look again first.
         if (Problem.SAME_WIFI_NOT_JOINED in problems && clock() - lastGroupReleaseAt < REJOIN_RECHECK_WINDOW_MILLIS) {
             note("Wi-Fi reads as not joined right after the Wi-Fi Direct group went; checking again")
-            _state.value = SessionState.Active(request, path, index + 1, phase, notice)
+            _state.value = SessionState.Active(shown(request), path, index + 1, phase, notice)
             main.postDelayed({
                 if (sessionToken == token) begin(request, paths, index, sessionToken, phase, notice, warm)
             }, REJOIN_RECHECK_MILLIS)
@@ -985,7 +1147,9 @@ class SessionManager(
         }
         if (problems.isNotEmpty()) {
             note("${request.engine} blocked on ${where(path, request.selfMode)}: $problems")
-            if (running == null) environment.onEngaged(null) // a path switch that ended here left the engine engaged
+            // A path switch that ended here left the engine engaged; a recovery resume blocked after the
+            // not-joined re-check still has running set, and must give the stereo's audio source back (#126).
+            environment.onEngaged(null)
             _state.value = SessionState.Blocked(request, problems)
             // The hotspot was the only thing missing: switch it on and start again (once per start).
             if (problems == listOf(Problem.CAR_HOTSPOT_OFF) && hotspotTriedFor !== request) {
@@ -1004,14 +1168,17 @@ class SessionManager(
                 }
                 if (trying) note("switching the car hotspot on") else _state.value = SessionState.Blocked(request, problems)
             }
+            if (problems.all { it in NETWORK_PROBLEMS }) watchForNetwork(request, paths, index, sessionToken) else unwatchNetwork()
             return
         }
+        unwatchNetwork()
+        wifiHold = null
         // Only past the preflight: paging a blocked iPhone brought its Bluetooth link up, which
         // started the same blocked session again, several times a second (issue #20).
         if (warm) warmUp(request)
         val plan = SessionPlan(request.engine, request.transport, path, request.phoneAddress, request.phoneName,
             request.usbAttach, attempt = index + 1, selfMode = request.selfMode, metrics = metrics)
-        _state.value = SessionState.Active(request, path, index + 1, phase, notice)
+        _state.value = SessionState.Active(shown(request), path, index + 1, phase, notice)
         running = request.engine
         environment.onEngaged(request.engine)
         main.removeCallbacks(usbGoneCheck)
@@ -1023,6 +1190,7 @@ class SessionManager(
             // (init) that this manager never adopted. Starting over it threw in the adapter; stop it first, once.
             if (!releasedKept && adapters.getValue(plan.engine).hasSession()) {
                 releasedKept = true
+                if (keptOrphan == plan.engine) keptOrphan = null // this session owns it now (#126)
                 note("stopping the ${plan.engine} session kept from before this process restarted")
                 stopEngine(plan.engine)
                 return@whenEnginesStopped Unit.also { restart.invoke() }
@@ -1053,6 +1221,11 @@ class SessionManager(
 
     private fun onEvent(a: Attempt, event: AdapterEvent) {
         if (attempt !== a) return
+        // Not progress: the engine keeps reconfiguring a decoder that cannot open the picture (#126).
+        if (event is AdapterEvent.PictureDecoderFailed) {
+            if (++a.decoderFailures == DECODER_FAILURES) note("${a.plan.engine}: the video decoder failed $DECODER_FAILURES times without a picture (${event.detail})")
+            return
+        }
         val current = _state.value as? SessionState.Active ?: return
         val request = a.request
         val plan = a.plan
@@ -1107,16 +1280,24 @@ class SessionManager(
                 if (connectedSince == null) connectedSince = now
                 metrics?.connected(now)
                 note("${plan.engine} connected on ${where(plan.path, plan.selfMode)} in $took ms")
+                environment.onConnected(plan.engine) // its audio can play from here (#126)
                 if (plan.path != null && request.phoneAddress != null) {
                     environment.rememberWorkingPath(plan.engine, request.phoneAddress, plan.path)
                 }
                 val kind = if (plan.engine == Engine.CARPLAY) PhoneKind.IPHONE else PhoneKind.ANDROID
                 request.phoneAddress?.let { environment.rememberPhone(it, kind, request.phoneName) }
                 // A phone reached through the stereo's module is remembered with the module's own report.
-                environment.modulePhone(plan.engine)?.let { (address, name) ->
-                    if (address != request.phoneAddress) environment.rememberPhone(address, kind, name)
+                val modulePhone = environment.modulePhone(plan.engine)
+                modulePhone?.let { (address, name) ->
+                    if (address != request.phoneAddress) {
+                        // Its path too: without one the phone list took it for a phone on the cable (#97).
+                        if (plan.engine == Engine.ANDROID_AUTO && plan.path != null) environment.rememberWorkingPath(plan.engine, address, plan.path)
+                        environment.rememberPhone(address, kind, name)
+                    }
                 }
-                _state.value = current.copy(phase = SessionState.Phase.Connected, notice = null, connectedAt = connectedSince,
+                // Show the phone that answered, not the one asked for (or none): the module connects whichever is there.
+                if (plan.engine == Engine.ANDROID_AUTO) modulePhone?.let { answered = it }
+                _state.value = current.copy(request = shown(current.request), phase = SessionState.Phase.Connected, notice = null, connectedAt = connectedSince,
                     stageMillis = if (current.stageMillis.containsKey(a.stage)) current.stageMillis
                     else current.stageMillis + (a.stage to now - a.stageSince))
             }
@@ -1160,6 +1341,7 @@ class SessionManager(
                 if (event.byUser || phoneNearby) stopSession(driver = true) else stop()
                 if (!event.byUser) restartReturnedUsbPhone(request)
             }
+            is AdapterEvent.PictureDecoderFailed -> Unit // handled above
             is AdapterEvent.Failed -> {
                 profiles.recordFailure(request, plan.path, event.reason.name, a.stage, event.detail)
                 // A link that worked before is retried on the same path first (bounded).
@@ -1319,8 +1501,9 @@ class SessionManager(
         if ((request.selfMode || plan.path == WirelessPath.HEADUNIT_SERVER) && stage != null)
             return note("stall: ${where(plan.path, request.selfMode)}, ${StallPlaybook.phaseName(stage).lowercase()} has taken $waited ms; still waiting")
         val key = a.index to stage
+        // Another path has the same decoder: a picture it cannot open is not worth a second Wi-Fi link (#126).
         val (action, used) = StallPlaybook.next(StallPlaybook.actions(plan.engine, plan.transport, stage),
-            recoveries[key] ?: 0, a.index + 1 < a.paths.size)
+            recoveries[key] ?: 0, a.index + 1 < a.paths.size && !a.decoderBroken)
         recoveries[key] = used
         val usual = profiles.usualMillis(request, plan.path, stage)
         val phaseName = StallPlaybook.phaseName(stage)
@@ -1369,11 +1552,14 @@ class SessionManager(
     private fun stallFailure(a: Attempt, stage: ProgressStage?, waited: Long): Pair<FailureReason, String> {
         // A CarPlay first-TCP retry restarts the join clock, but not the whole attempt.
         // At that backstop preserve evidence that the Bluetooth exchange already succeeded.
-        if (stage == null && a.plan.engine == Engine.CARPLAY && a.plan.transport == Transport.WIRELESS &&
-            (a.stage == ProgressStage.JOINING_WIFI || a.stage == ProgressStage.STARTING_PROJECTION)) {
-            return StallPlaybook.failure(a.plan.engine, a.plan.transport, a.stage, clock() - a.stageSince)
+        val wirelessCarPlayBackstop = stage == null && a.plan.engine == Engine.CARPLAY && a.plan.transport == Transport.WIRELESS &&
+            (a.stage == ProgressStage.JOINING_WIFI || a.stage == ProgressStage.STARTING_PROJECTION)
+        val failedStage = if (wirelessCarPlayBackstop) a.stage else stage
+        val failedWait = if (wirelessCarPlayBackstop) clock() - a.stageSince else waited
+        if (failedStage == ProgressStage.STARTING_PROJECTION && a.decoderBroken) {
+            return StallPlaybook.decoderFailure(a.decoderFailures, failedWait)
         }
-        val failure = StallPlaybook.failure(a.plan.engine, a.plan.transport, stage, waited)
+        val failure = StallPlaybook.failure(a.plan.engine, a.plan.transport, failedStage, failedWait)
         return if (phoneAnswered && failure.first == FailureReason.PHONE_DID_NOT_ANSWER)
             StallPlaybook.failure(a.plan.engine, a.plan.transport, ProgressStage.HANDSHAKE, waited)
         else failure
@@ -1448,7 +1634,7 @@ class SessionManager(
         // Retain cleanup ownership during the pause: Disconnect must release a kept P2P group
         // even when the adapter has already finished stopping its service.
         running = a.plan.engine
-        environment.onEngaged(null)
+        environment.onRecoveryPause(a.plan.engine) // keeps the stereo's audio source for the pause (#126)
         // Give the phone its known network back on the first recovery. A repeated failure
         // gets a fresh group, after the old engine has completely stopped.
         stopEngine(a.plan.engine, keepWirelessNetwork = wirelessRecoveryCount == 1 && a.plan.engine == Engine.ANDROID_AUTO &&
@@ -1467,12 +1653,53 @@ class SessionManager(
             begin(a.request, a.paths, a.index, sessionToken, phase)
             if (_state.value is SessionState.Blocked) {
                 running = null
+                environment.onEngaged(null) // the pause kept the stereo's audio source; the session ends here (#126)
                 stopEngine(a.plan.engine)
             }
         }
         wirelessRecovery = resume
         main.postDelayed(resume, delay)
         return true
+    }
+
+    /**
+     * The start is blocked only because this screen has no usable network yet: after a wake, a
+     * stereo's Ethernet gets its address from DHCP seconds after CarLink is on screen, and the start
+     * stayed blocked until the driver tapped (#144). A Wi-Fi or Ethernet network coming up checks it
+     * again, for at most [NETWORK_WAIT_MILLIS]. Ends with the blocked state (any stop or start).
+     */
+    private fun watchForNetwork(request: SessionRequest, paths: List<WirelessPath?>, index: Int, sessionToken: Int) {
+        if (networkWatch != null) return // a re-check that is still blocked keeps the same watch and limit
+        note("waiting for a Wi-Fi or Ethernet network to check the blocked start again")
+        val recheck = Runnable {
+            networkRecheck = null
+            val blocked = _state.value as? SessionState.Blocked
+            if (sessionToken != token || blocked == null || blocked.request !== request || !blocked.problems.all { it in NETWORK_PROBLEMS } ||
+                environment.autoConnectPaused) return@Runnable unwatchNetwork()
+            // A session held for Wi-Fi (#167) waits for Wi-Fi itself: a car-hotspot preflight does not ask for it.
+            if (wifiHold === request && wifiOffAt != null) return@Runnable
+            note("a network changed; checking the blocked start again")
+            begin(request, paths, index, sessionToken, warm = true)
+        }
+        networkWatch = environment.watchNetworks {
+            main.post {
+                if (networkWatch == null) return@post
+                // A network that comes up reports several changes within a second: one re-check for them.
+                networkRecheck?.let(main::removeCallbacks)
+                networkRecheck = recheck
+                main.postDelayed(recheck, NETWORK_SETTLE_MILLIS)
+            }
+        }
+        main.postDelayed(networkWaitOver, NETWORK_WAIT_MILLIS)
+    }
+
+    private fun unwatchNetwork() {
+        main.removeCallbacks(networkWaitOver)
+        networkRecheck?.let(main::removeCallbacks)
+        networkRecheck = null
+        val stop = networkWatch ?: return
+        networkWatch = null
+        runCatching(stop).onFailure { Log.w(TAG, "could not stop watching networks", it) }
     }
 
     private fun recoveringWireless(a: Attempt): Boolean = everConnected &&
@@ -1556,6 +1783,18 @@ class SessionManager(
          */
         const val MAX_QUICK_RETRIES = 2
 
+        /** Decoder failures before the first frame (failed configure rounds or failures of an opened decoder; one refused candidate is not counted) that make a picture stall the decoder's fault (#126: about one a second). */
+        const val DECODER_FAILURES = 3
+
+        /** Problems a network coming up can fix by itself (#144). */
+        private val NETWORK_PROBLEMS = setOf(Problem.WIFI_OFF, Problem.SAME_WIFI_NOT_JOINED)
+        /** How long a start blocked on [NETWORK_PROBLEMS] watches for a network: a wake's DHCP took 20-30 s. */
+        const val NETWORK_WAIT_MILLIS = 180_000L
+        /** Network changes this close together are one re-check. */
+        const val NETWORK_SETTLE_MILLIS = 1_000L
+        /** A wireless failure this soon before Wi-Fi went off was the radios going off, not the link (#167). */
+        const val RADIOS_OFF_WINDOW_MILLIS = 2_000L
+
         private const val MAX_WIRELESS_RECOVERIES = 4
         private const val WIRELESS_RECOVERY_DELAY_MILLIS = 10_000L
         private val RECOVERABLE_WIRELESS_FAILURES = setOf(
@@ -1589,6 +1828,7 @@ fun FailureReason.retryText(engine: Engine): String {
         FailureReason.WIFI_OFF -> "Wi-Fi is off"
         FailureReason.BLUETOOTH_UNUSABLE -> "this unit's Bluetooth cannot reach phones"
         FailureReason.LINK_TOO_WEAK -> "the connection dropped"
+        FailureReason.PICTURE_DECODER -> "this screen's video decoder could not show the picture"
         FailureReason.WIFI_SETUP_FAILED -> "the car's Wi-Fi link could not be set up"
         FailureReason.BLUETOOTH -> "the $phone did not answer over Bluetooth"
         FailureReason.EXTERNAL_BLUETOOTH -> "this stereo's Bluetooth cannot be used for wireless"

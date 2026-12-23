@@ -36,12 +36,15 @@ of module it is. Details: [design/EXTERNAL_BLUETOOTH.md](../design/EXTERNAL_BLUE
 **Trying wireless Android Auto through the stereo's module (experimental).** Settings ›
 Connection › **Advanced** › **Wireless through the stereo's Bluetooth module (experimental)**
 (shown only on such stereos) lets Android Auto talk to the phone through the stereo's own module
-instead. It is off by default and not yet tested on a real stereo. On an FYT stereo, first disable
+instead. It is off by default. It works on some stereos (see
+[stereos confirmed on a module route](../design/EXTERNAL_BLUETOOTH.md#stereos-confirmed-on-a-module-route));
+others are still untested. On an FYT stereo, first disable
 the stereo's own **Car Link** app (`com.syu.carlink`) in Android Settings › Apps; CarLink does not
 do it for you. Then pair the phone with the stereo as usual, tap **Connect**, and afterwards send
 **Report on GitHub** from Diagnostics, whether it worked or not: the log shows the last step reached
-([step by step](../design/EXTERNAL_BLUETOOTH.md#trying-it-on-a-stereo-step-by-step)). CarPlay is not
-covered.
+([step by step](../design/EXTERNAL_BLUETOOTH.md#trying-it-on-a-stereo-step-by-step)). Wireless
+CarPlay also goes through the module on stereos that pass the phone's data through a ZJ socket
+(Topway units), and experimentally through `/dev/rf_serial` on FYT units.
 
 **"Couldn't reach the stereo's Bluetooth module".** The experimental setting above is on, but the
 module did not answer: on an FYT stereo the stereo's own Car Link app is usually still enabled;
@@ -91,6 +94,13 @@ and add its name and password once (**Add password** on Home), or plug your phon
 
 **"The wireless link was too weak".** Keep the phone close to the screen and try again, or use a
 cable.
+
+**Wireless CarPlay freezes or stutters for a moment every couple of minutes.** On stereos with
+Google Play services, the Google Location Accuracy setting makes the stereo scan for Wi-Fi
+networks about every 2 minutes, even with nothing to join. On a stereo with one Wi-Fi radio, each
+scan interrupts the wireless link for a moment. On the stereo, open Android's Settings › Location ›
+Location services › **Google Location Accuracy** and turn it off. Location itself stays on, which
+wireless connections need (found by thehijacker, #97).
 
 **The phone has no internet during wireless Android Auto.** Expected: the phone joins the
 screen's Wi-Fi link, which has no internet, so its apps use mobile data. Allow Android Auto to use
@@ -204,7 +214,7 @@ app on the phone, fixed by Google in Android Auto 17.4
 ([arenaev.com](https://www.arenaev.com/two_frustrating_android_auto_bugs_are_now_been_fixed-news-6171.php)):
 update Android Auto from the Play Store on the phone.
 
-**Android Auto shows no media controls, only a narrow left rail.** Android Auto draws that reduced layout when the screen gives it less than about 450 dp of height. With **Interface size** on Medium (or Advanced **Pixel density (DPI)** on Automatic) CarLink lowers the DPI to keep the full layout; a DPI you set yourself (or Small or Large) is sent as is, so pick Medium or a lower DPI.
+**Android Auto shows no media controls, only a narrow left rail.** Android Auto draws that reduced layout when the screen gives it less than about 450 dp of height. With **Android Auto size** on Medium (or Advanced **Pixel density (DPI)** on Automatic) CarLink lowers the DPI to keep the full layout; a DPI you set yourself (or Small or Large) is sent as is, so pick Medium or a lower DPI.
 
 **Black screen after the reverse or 360 camera closes.** It should not happen: while the camera
 covers the projection, Android Auto and CarPlay keep their video decoders, and where the picture's

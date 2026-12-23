@@ -115,6 +115,8 @@ object CarLinkCore {
             // The car's name, the vehicle profile's BYD gate, the waiting view (DIPLAY.md §12, F2).
             CarPlayAdapter.install(app, Connection.vehicleProfile(app))
             CarPlayWaitingView.register(config.waitingView)
+            // Before a phone is plugged in: the stereo's zLink, when the driver paused it, stays paused.
+            ZLinkPause.reassert(app)
             UsbWatcher.get(app).start()
             HeadUnitSignals.install(app)
             app.registerComponentCallbacks(MemoryTrimmer)
@@ -135,6 +137,8 @@ object CarLinkCore {
     private fun deferStartupWork(app: Application) {
         Handler(Looper.getMainLooper()).postDelayed({
             Connection.prewarm(app)
+            // FYT units: announce CarPlay sessions to MainServer as zLink (the wheel's voice and call keys).
+            FytZLinkBridge.install(app)
             // The decoder probe for Automatic picture, so the first session does not pay for it.
             Thread({ runCatching { DeviceCapabilities.read(app) } }, "carlink-capabilities").apply {
                 priority = Thread.MIN_PRIORITY

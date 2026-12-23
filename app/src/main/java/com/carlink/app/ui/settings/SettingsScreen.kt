@@ -82,7 +82,6 @@ import com.carlink.core.settings.Control
 import com.carlink.core.settings.EngineAccess
 import com.carlink.core.settings.InterfaceSize
 import com.carlink.core.settings.Overrides
-import com.carlink.core.settings.Picture
 import com.carlink.core.settings.SettingsCategory
 import com.carlink.core.settings.UnifiedSettings
 import com.carlink.core.settings.ZLinkControl
@@ -110,9 +109,10 @@ fun SettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, navigate: (Route) -
     val engineValues = remember { mutableStateOf<Map<String, String>?>(null) }
 
     // Engine values are only needed while an Advanced view is open. Android Auto's come over IPC
-    // from ":aa", so read everything on a background dispatcher. A Picture or Interface size
-    // change writes no engine value here: Connection writes them right before the next session
-    // starts, so until then the rows show the values stored now; re-reading would show nothing new.
+    // from ":aa", so read everything on a background dispatcher. A Picture change, or a change of
+    // CarPlay's or Android Auto's own Interface size, writes no engine value here: Connection
+    // writes them right before the next session starts, so until then the rows show the values
+    // stored now; re-reading would show nothing new.
     var wantsEngineValues by remember { mutableStateOf(false) }
     // Root mode is offered where an `su` binary exists (a file check: running su would prompt);
     // a vendor projection app that takes the phone first is named with the way to turn it off.
@@ -211,15 +211,21 @@ fun SettingsScreen(vm: CarLinkViewModel, onBack: () -> Unit, navigate: (Route) -
 
             override fun setAdvanced(setting: AdvancedSetting, value: String) {
                 // An exact per-engine value replaces the unified preset: mark it Custom first so
-                // the settings applier stops writing the preset over it.
-                when (setting.overrides) {
-                    Overrides.PICTURE -> vm.updateSettings { it.copy(picture = Picture.CUSTOM) }
-                    Overrides.INTERFACE_SIZE -> vm.updateSettings { it.copy(interfaceSize = InterfaceSize.CUSTOM) }
-                    null -> Unit
+                // the settings applier stops writing the preset over it. From Automatic, its values
+                // are stored first (vm.overridePicture queues them on EngineWrites).
+                val seeded = when (setting.overrides) {
+                    Overrides.PICTURE -> vm.overridePicture()
+                    Overrides.INTERFACE_SIZE -> { vm.updateSettings { it.withSize(setting.engine, InterfaceSize.CUSTOM) }; false }
+                    null -> false
                 }
                 engineValues.value = engineValues.value.orEmpty() + (setting.id to value)
-                // The ViewModel's scope, so leaving Settings never cancels a pending write.
-                vm.viewModelScope.launch(Dispatchers.IO) { runCatching { writeEngineValue(access, setting, value) } }
+                // One queue for every engine write, in the order made: an edit during the seed lands after it
+                // (#126). It outlives Settings, so leaving never cancels a pending write.
+                com.carlink.core.connection.EngineWrites.submit {
+                    writeEngineValue(access, setting, value)
+                    // The other picture rows now show Automatic's values.
+                    if (seeded) engineValues.value = readEngineValues(access)
+                }
             }
         }
     }

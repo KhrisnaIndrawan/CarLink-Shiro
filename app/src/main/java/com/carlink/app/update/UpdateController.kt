@@ -246,6 +246,7 @@ class UpdateController(
                     val target = File.createTempFile("update-${release.version}-", ".apk", downloadDir)
                     partial = target
                     http.download(release.apkUrl, target, isCancelled = { !context.isActive }) { bytes, total ->
+                        if (!context.isActive) return@download
                         val percent = if (total != null && total > 0) bytes * 100 / total else bytes / (512 * 1024)
                         if (percent != lastPercent) {
                             lastPercent = percent

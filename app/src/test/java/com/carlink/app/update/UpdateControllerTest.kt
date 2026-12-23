@@ -68,8 +68,10 @@ class UpdateControllerTest {
         supported: Boolean = true,
         prefs: UpdatePrefs = this.prefs,
         http: UpdateHttp = this.http,
-        scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
         io: CoroutineContext = Dispatchers.Unconfined,
+        scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
+        log: (String) -> Unit = {},
+        awaitSessionQuiet: suspend () -> Unit = { quiet?.await() },
     ): UpdateController {
         downloadDir = File(temp.root, "updates")
         return UpdateController(
@@ -77,7 +79,7 @@ class UpdateControllerTest {
             source = { checks++; outcome }, http = http,
             verifier = UpdateVerifier(JavaSha256, { facts }, ReleaseRepo.UPSTREAM, 10000L),
             installer = installer, prefs = prefs, current = AppVersion(1, 0, 0), supported = supported,
-            downloadDir = downloadDir, clock = { now }, awaitSessionQuiet = { quiet?.await() },
+            downloadDir = downloadDir, clock = { now }, log = log, awaitSessionQuiet = awaitSessionQuiet,
         )
     }
 
@@ -438,7 +440,7 @@ class UpdateControllerTest {
         var openedSettings = false
         var installFails = false
         var viewerExists = true
-        val installed = mutableListOf<String>()
+        val installed: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
         val openedManually = mutableListOf<File>()
         override fun canInstall() = allowed
         override fun openInstallPermissionSettings() { openedSettings = true }

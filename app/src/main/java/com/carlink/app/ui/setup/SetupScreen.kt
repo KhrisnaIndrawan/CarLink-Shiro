@@ -267,6 +267,14 @@ fun SetupScreen(vm: CarLinkViewModel, start: SetupStep, onExit: () -> Unit) {
         if (finishOnly) vm.dismissFinishCard() else if (!pairOnly) vm.endSetupWizard()
         onExit()
     }
+    // Which size the size step sets, decided when the first phone connects and again only when a different kind of
+    // phone does; kept across a phone that drops and comes back and across a rebuilt screen (#182 review).
+    val sizeScopeState = rememberSaveable(stateSaver = SetupSizeScopeSaver) {
+        mutableStateOf(unified.setupSizeScope(null, home.link.engine))
+    }
+    val sizeScope = unified.setupSizeScope(sizeScopeState.value, home.link.engine)
+    if (sizeScope != sizeScopeState.value) sizeScopeState.value = sizeScope
+    val sizeEngineOnly = sizeScope.engineOnly
     val actions = object : SetupActions {
         override fun next() {
             // Pairing from Home returns to Home; first-time setup walks on.
@@ -309,7 +317,7 @@ fun SetupScreen(vm: CarLinkViewModel, start: SetupStep, onExit: () -> Unit) {
             phoneKind = kind.name
             if (kind == PhoneKind.UNKNOWN) next()
         }
-        override fun setInterfaceSize(size: InterfaceSize) = vm.setInterfaceSizeLive(size)
+        override fun setInterfaceSize(size: InterfaceSize) = vm.setInterfaceSizeLive(size, sizeEngineOnly)
         override fun makeVisible() = makeVisible()
         override fun turnOnBluetooth() {
             launchOr(system, Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) { vm.openBluetoothSettings() }
@@ -337,7 +345,12 @@ fun SetupScreen(vm: CarLinkViewModel, start: SetupStep, onExit: () -> Unit) {
         }
         override fun fix(problem: LinkProblem) = fixProblem(problem)
         override fun openOtherApp() {
-            (otherApps?.fix as? com.carlink.app.diagnostics.CheckFix.OpenAppDetails)?.let { vm.openAppDetails(it.packageName) }
+            when (val fix = otherApps?.fix) {
+                // The stereo's zLink: its own pause, then the warning re-reads (Car Link or another app may remain).
+                com.carlink.app.diagnostics.CheckFix.PauseZLink -> { vm.setPauseZLink(true); reads++ }
+                is com.carlink.app.diagnostics.CheckFix.OpenAppDetails -> vm.openAppDetails(fix.packageName)
+                else -> Unit
+            }
         }
         override fun continueAnyway() { otherAppsAck = true }
         override fun openAppSettings() = vm.openAppSettings()
@@ -365,7 +378,8 @@ fun SetupScreen(vm: CarLinkViewModel, start: SetupStep, onExit: () -> Unit) {
         knownPhones = home.phones.filter { it.kind != PhoneKind.UNKNOWN }.take(3),
         cable = cable,
         wirelessUnavailable = wirelessUnavailable,
-        interfaceSize = unified.interfaceSize,
+        interfaceSize = unified.sizeOf(home.link.engine ?: Engine.CARPLAY),
+        sizeEngineOnly = sizeEngineOnly,
         otherApps = otherApps?.apps.orEmpty(),
         deviceType = device,
         phoneKind = phoneKind?.let { PhoneKind.valueOf(it) },
@@ -375,6 +389,7 @@ fun SetupScreen(vm: CarLinkViewModel, start: SetupStep, onExit: () -> Unit) {
         blocked = blocked && permissions.any { it.item.group == SetupGroup.FIND && !it.granted },
         declined = declined.mapNotNull { n -> SetupItem.entries.firstOrNull { it.name == n } }.toSet(),
         noPhoneYet = noPhoneYet,
+        otherAppPausesZLink = otherApps?.fix == com.carlink.app.diagnostics.CheckFix.PauseZLink,
     )
 
     // The screens hand over by themselves: a phone found, the connection up, a phone dropped; and Allow done.
@@ -591,7 +606,8 @@ private fun copyOf(ui: SetupUi): Copy {
         SetupStep.PAIR, SetupStep.CONNECT -> if (ui.step == SetupStep.PAIR && showOtherAppWarning(ui)) {
             val name = ui.otherApps.first()
             Copy(stringResource(R.string.carlink_setup_other_eyebrow), c.warn, plain(stringResource(R.string.carlink_setup_other_app_title, name)),
-                stringResource(R.string.carlink_setup_other_app_body, name))
+                stringResource(if (ui.otherAppPausesZLink) R.string.carlink_setup_other_app_zlink_body
+                    else R.string.carlink_setup_other_app_body, name))
         } else pairCopy(ui)
         SetupStep.DONE -> {
             val session = sessionOf(ui)
@@ -853,7 +869,9 @@ private fun OtherAppControls(ui: SetupUi, actions: SetupActions, first: Modifier
     NoticeLine(stringResource(R.string.carlink_setup_other_app_card, name) + ". " +
         stringResource(R.string.carlink_setup_other_app_card_detail), R.drawable.carlink_ic_warning)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(dimens.targetGap), verticalArrangement = Arrangement.spacedBy(dimens.targetGap)) {
-        IonButton(stringResource(R.string.carlink_setup_other_app_action, name), actions::openOtherApp, first)
+        // The stereo's zLink is paused with its own command; its app info usually cannot disable it.
+        IonButton(stringResource(if (ui.otherAppPausesZLink) R.string.carlink_setup_other_app_pause
+            else R.string.carlink_setup_other_app_action, name), actions::openOtherApp, first)
         GlassButton(stringResource(R.string.carlink_setup_other_app_anyway), actions::continueAnyway)
     }
 }
@@ -1082,6 +1100,12 @@ private fun DoneControls(ui: SetupUi, actions: SetupActions, first: Modifier) {
                 .map { it to interfaceSizeLabel(it) }, ui.interfaceSize, actions::setInterfaceSize, Modifier.widthIn(max = 640.dp))
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.carlink_setup_size_body), style = flowText(flowSizes.label), color = c.faint)
+            // Always says which sizes the choice sets, so linking both is never invisible (#182 review).
+            val only = ui.sizeEngineOnly
+            Text(if (only != null) stringResource(R.string.carlink_setup_size_engine_only, engineName(only),
+                    engineName(if (only == Engine.CARPLAY) Engine.ANDROID_AUTO else Engine.CARPLAY))
+                else stringResource(R.string.carlink_setup_size_both, engineName(Engine.CARPLAY), engineName(Engine.ANDROID_AUTO)),
+                style = flowText(flowSizes.label), color = c.faint)
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(dimens.targetGap), verticalArrangement = Arrangement.spacedBy(dimens.targetGap)) {
@@ -1097,3 +1121,12 @@ private fun FinishRows(ui: SetupUi, actions: SetupActions, rows: List<SetupPermi
     if (rows.isEmpty()) return
     PermissionRows(ui, actions, rows, showRefused = false)
 }
+
+/** Keeps Setup's size decision when the activity is recreated (font scale, locale). */
+private val SetupSizeScopeSaver = listSaver<com.carlink.core.settings.SetupSizeScope, String>(
+    save = { listOf(it.decidedFor?.name.orEmpty(), it.engineOnly?.name.orEmpty()) },
+    restore = { saved ->
+        fun engine(name: String) = name.takeIf { it.isNotEmpty() }?.let(com.carlink.core.core.Engine::valueOf)
+        com.carlink.core.settings.SetupSizeScope(engine(saved[0]), engine(saved[1]))
+    },
+)

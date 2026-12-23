@@ -26,6 +26,7 @@ fun checkText(result: CheckResult): CheckText {
         null -> null
         CheckFix.ResumeAutoConnect -> stringResource(R.string.carlink_diag_resume)
         CheckFix.TryWifiDirectAgain -> stringResource(R.string.carlink_diag_p2p_try_again)
+        CheckFix.PauseZLink -> stringResource(R.string.carlink_diag_pause_zlink)
         else -> stringResource(R.string.carlink_diag_fix)
     }
     @Composable fun s(id: Int) = stringResource(id)
@@ -100,7 +101,8 @@ fun checkText(result: CheckResult): CheckText {
             else CheckText(s(R.string.carlink_diag_vpn_other), s(R.string.carlink_diag_vpn_body))
         CheckId.COMPETING_APPS -> if (ok) CheckText(s(R.string.carlink_diag_competing_ok))
             else CheckText(s(R.string.carlink_diag_competing_found),
-                stringResource(R.string.carlink_diag_competing_body, result.apps.joinToString(", ")))
+                stringResource(if (result.fix == CheckFix.PauseZLink) R.string.carlink_diag_competing_zlink_body
+                    else R.string.carlink_diag_competing_body, result.apps.joinToString(", ")))
         CheckId.HEVC_DECODER -> if (ok) CheckText(s(R.string.carlink_diag_hevc_ok), decoderDetail(result.decoder))
             else CheckText(s(R.string.carlink_diag_hevc_missing), s(R.string.carlink_diag_hevc_missing_body))
     }
@@ -113,17 +115,25 @@ private fun stereoText(result: CheckResult): CheckText {
     val report = result.stereo
     val classification = report?.classification ?: StereoBluetooth.NONE
     if (classification == StereoBluetooth.NONE) {
-        return CheckText(stringResource(R.string.carlink_diag_stereo_bt_ok), stringResource(R.string.carlink_diag_stereo_bt_ok_body))
+        return CheckText(stringResource(R.string.carlink_diag_stereo_bt_ok), stringResource(stereoBodyRes(classification, false)))
     }
     val evidence = report!!.signals.map { stringResource(signalText(it)) }
         .joinToString(stringResource(R.string.carlink_diag_stereo_signal_separator))
     val note = if (result.overridden) stringResource(R.string.carlink_diag_stereo_bt_override_note) else null
+    val body = stringResource(stereoBodyRes(classification, report.socketDenied), evidence)
     return if (classification == StereoBluetooth.LIKELY_FALSE_POSITIVE) {
-        CheckText(stringResource(R.string.carlink_diag_stereo_bt_maybe), stringResource(R.string.carlink_diag_stereo_bt_maybe_body, evidence), note)
+        CheckText(stringResource(R.string.carlink_diag_stereo_bt_maybe), body, note)
     } else {
-        CheckText(stringResource(R.string.carlink_diag_stereo_bt_external),
-            stringResource(R.string.carlink_diag_stereo_bt_external_body, evidence), note)
+        CheckText(stringResource(R.string.carlink_diag_stereo_bt_external), body, note)
     }
+}
+
+/** The check's sentence; a module socket Android keeps apps from is said plainly (#154). */
+internal fun stereoBodyRes(classification: StereoBluetooth, socketDenied: Boolean): Int = when {
+    classification == StereoBluetooth.NONE -> R.string.carlink_diag_stereo_bt_ok_body
+    classification == StereoBluetooth.LIKELY_FALSE_POSITIVE -> R.string.carlink_diag_stereo_bt_maybe_body
+    socketDenied -> R.string.carlink_diag_stereo_bt_external_denied_body
+    else -> R.string.carlink_diag_stereo_bt_external_body
 }
 
 private fun signalText(signal: StereoBluetoothSignal): Int = when (signal) {

@@ -86,6 +86,14 @@ data class ConnectionPrefs(
      * does not support as phones, e.g. a Samsung tablet, it is off and Self Mode can only fail.
      */
     val androidAutoCanRunCar: Boolean = false,
+    /** The stereo's zLink is installed and enabled: Settings › Connection offers to pause it. */
+    val zLinkInstalled: Boolean = false,
+    /** "Pause the stereo's zLink" (CarLinkPreferences.pauseZLink). */
+    val pauseZLink: Boolean = false,
+    /** An FYT unit with MainServer: Settings › Connection offers "Act as zLink for the stereo". */
+    val zLinkBridgeOffered: Boolean = false,
+    /** "Act as zLink for the stereo" (CarLinkPreferences.actAsZLink, on by default). */
+    val actAsZLink: Boolean = true,
 )
 
 /** Home's "Run Android Auto on this screen": the switch is on, Android Auto is here, and Home is idle. */
@@ -128,7 +136,13 @@ data class HomeState(
     val connectedSince: Long?,
     /** UI only: the kinds of phone plugged in by USB right now, for "Plugged in (USB)" labels. */
     val usbKinds: Set<PhoneKind> = emptySet(),
-)
+) {
+    /**
+     * [defaultPhone], unless the session runs the other engine: a phone without a name in an Android Auto
+     * session was shown as the driver's iPhone (#97).
+     */
+    val usualPhone: PairedPhone? get() = defaultPhone?.takeIf { link.engine == null || it.kind.engine == link.engine }
+}
 
 /**
  * The single source of truth for every CarLink screen. Screens read the StateFlows and call
@@ -274,10 +288,10 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     fun finishSetup() { uiPreferences.setupDone = true }
 
     /** The wizard ended (not Home's "Pair a phone"): what it skipped becomes Home's "Finish setup" card. */
-    fun endSetupWizard() { uiPreferences.finishCard = true; refreshFinishCount() }
+    fun endSetupWizard() { uiPreferences.finishCard = true; refreshHomeCards() }
 
     /** The finish-up list was left: the card goes away even with items still open. */
-    fun dismissFinishCard() { uiPreferences.finishCard = false; refreshFinishCount() }
+    fun dismissFinishCard() { uiPreferences.finishCard = false; refreshHomeCards() }
 
     /** What the setup's device step saved, or null. */
     fun deviceType(): String? = uiPreferences.deviceType
@@ -287,18 +301,33 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     /** How many skipped or refused items Home's "Finish setup" card counts; 0 hides the card. */
     val finishCount: StateFlow<Int> = _finishCount.asStateFlow()
 
-    private fun refreshFinishCount() {
+    private val _overlayAsk = MutableStateFlow(false)
+    /** Home asks for "Display over other apps" so the floating button can show (ui/home/OverlayAsk). */
+    val overlayAsk: StateFlow<Boolean> = _overlayAsk.asStateFlow()
+
+    /** Home's "Finish setup" card and its overlay ask, re-read on resume (a permission may have changed meanwhile). */
+    private fun refreshHomeCards() {
         _finishCount.value = if (!uiPreferences.finishCard) 0
             else com.carlink.app.ui.setup.SetupPermissions.deferred(com.carlink.app.ui.setup.SetupPermissions.read(app)).size
+        _overlayAsk.value = com.carlink.app.ui.home.OverlayAsk.shouldShow(uiPreferences.floatingSwitcher,
+            android.os.Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(app), uiPreferences.projectionConnected,
+            uiPreferences.overlayAskDismissed, _finishCount.value > 0)
     }
 
+    /** "Not now" on Home's overlay ask: remembered, so Home does not ask again (Settings › General still offers it). */
+    fun dismissOverlayAsk() { uiPreferences.overlayAskDismissed = true; refreshHomeCards() }
+
     /**
-     * The size the driver picks on the first picture: saved, and applied to the running session when it can
-     * take it live (the switcher's rules: CarPlay up to the width it started with, Android Auto on a turning screen).
+     * The size the driver picks on the first picture: saved for [engineOnly], or for both engines when it is
+     * null (Setup decides which when it first draws or a different phone connects,
+     * [com.carlink.core.settings.UnifiedSettings.setupSizeScope]),
+     * and applied to the running session when it can take it live (the switcher's rules: CarPlay up to the width
+     * it started with, Android Auto on a turning screen).
      */
-    fun setInterfaceSizeLive(size: com.carlink.core.settings.InterfaceSize) {
-        updateSettings { it.copy(interfaceSize = size) }
-        when (link.value.engine) {
+    fun setInterfaceSizeLive(size: com.carlink.core.settings.InterfaceSize, engineOnly: Engine?) {
+        val engine = link.value.engine
+        updateSettings { it.withSize(engineOnly, size) }
+        when (engine) {
             Engine.CARPLAY -> com.carlink.core.connection.CarPlaySettingsPolicy.widthMm(size)
                 ?.let { com.shilapi.xcertplay.CarPlayHostIntegration.setInterfaceSizeLive(it) }
             Engine.ANDROID_AUTO -> com.carlink.core.connection.aa.AaLiveSize.request(app,
@@ -425,7 +454,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
             return session.retry()
         }
         val state = link.value
-        val phone = home.value.phones.firstOrNull { PhonesRepository.isSessionPhone(it, state) } ?: home.value.defaultPhone
+        val phone = home.value.phones.firstOrNull { PhonesRepository.isSessionPhone(it, state) } ?: home.value.usualPhone
         when {
             state.transport == Transport.USB && state.engine != null ->
                 connectUsb(if (state.engine == Engine.CARPLAY) PhoneKind.IPHONE else PhoneKind.ANDROID)
@@ -479,7 +508,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         _connection.value = readConnection()
         phonesRepository.refresh()
         _permissionsNeeded.value = missingPermissions().isNotEmpty()
-        refreshFinishCount()
+        refreshHomeCards()
         refreshNetwork()
         val method = _unified.value.connectionMethod
         if (method == ConnectionMethod.CAR_HOTSPOT ||
@@ -556,6 +585,19 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
 
     /** Remembers the car hotspot's name and password typed on Home (Car hotspot). */
     fun saveCarHotspot(ssid: String, password: String) = saveCarHotspot(com.carlink.core.settings.WifiDetails(ssid, password))
+
+    /**
+     * An Advanced picture value replaces the Picture preset: Custom from now on. From Automatic, its
+     * current choice is stored in both engines first (#126: Custom kept DiPlay's stale 100 % / HEVC from an
+     * earlier preset, a black screen). The seed goes on [EngineWrites]' queue, where the edit and every
+     * later one are submitted after it; true when it was queued.
+     */
+    fun overridePicture(): Boolean {
+        val fromAutomatic = _unified.value.picture == com.carlink.core.settings.Picture.AUTOMATIC
+        updateSettings { it.copy(picture = com.carlink.core.settings.Picture.CUSTOM) }
+        if (fromAutomatic) com.carlink.core.connection.EngineWrites.submit { Connection.keepAutomaticPicture(app) }
+        return fromAutomatic
+    }
 
     /**
      * Saves a change to the unified settings and writes it into both engines. A blocked start
@@ -640,6 +682,8 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
                 runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
                     // No "turn on Bluetooth" dialog on this skin: its Bluetooth settings page has the switch.
                     if (problem == com.carlink.core.core.LinkProblem.BLUETOOTH_OFF) openBluetoothSettings()
+                    // No overlay page on this stereo: CarLink's app details, as in the setup.
+                    if (problem == com.carlink.core.core.LinkProblem.OVERLAY) com.carlink.app.diagnostics.SystemScreens.openOverlaySettings(app)
                     // No hotspot screen on this skin: the wireless settings hold it everywhere.
                     if (problem == com.carlink.core.core.LinkProblem.CAR_HOTSPOT_OFF) runCatching {
                         app.startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -739,6 +783,18 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** "Pause the stereo's zLink": sends zLink its own pause (on) or resume (off) command at once. */
+    fun setPauseZLink(on: Boolean) {
+        com.carlink.core.connection.ZLinkPause.setPaused(app, on)
+        _connection.value = readConnection()
+    }
+
+    /** "Act as zLink for the stereo" (FYT units): withdraws at once when off, announces a running CarPlay session when on. */
+    fun setActAsZLink(on: Boolean) {
+        com.carlink.core.connection.FytZLinkBridge.setEnabled(app, on)
+        _connection.value = readConnection()
+    }
+
     /** Root mode: turning it on asks the root manager once and grants everything setup asks for. */
     fun setRootMode(on: Boolean) {
         preferences.rootMode = on
@@ -788,6 +844,7 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
     fun setFloatingSwitcher(on: Boolean) {
         uiPreferences.floatingSwitcher = on
         _connection.value = readConnection()
+        refreshHomeCards()
         com.carlink.app.switcher.SwitcherController.onSettingChanged()
     }
 
@@ -841,7 +898,11 @@ class CarLinkViewModel(application: Application) : AndroidViewModel(application)
         androidAutoCanRunCar = runCatching {
             app.packageManager.queryIntentActivities(
                 Intent("com.google.android.gms.carsetup.START_DUPLEX").setPackage(ANDROID_AUTO_PACKAGE), 0).isNotEmpty()
-        }.getOrDefault(false))
+        }.getOrDefault(false),
+        zLinkInstalled = com.carlink.core.connection.ZLinkPause.installed(app), pauseZLink = preferences.pauseZLink,
+        zLinkBridgeOffered = com.carlink.core.detect.HeadUnitDetector.isFyt &&
+            com.carlink.core.connection.FytZLinkBridge.mainServerPresent(app),
+        actAsZLink = preferences.actAsZLink)
 
     fun setAndroidAutoOnScreen(on: Boolean) {
         preferences.androidAutoOnScreen = on
