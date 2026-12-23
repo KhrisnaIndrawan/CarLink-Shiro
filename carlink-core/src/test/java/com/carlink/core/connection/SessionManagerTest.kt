@@ -825,6 +825,24 @@ class SessionManagerTest {
         assertTrue("the watch ends once the start went ahead", env.networkChanged == null)
     }
 
+    @Test fun aLateNetworkChangeDoesNotCancelTheReplacementRequestsRecheck() {
+        paths = listOf(WirelessPath.SAME_WIFI)
+        var networkReady = false
+        problems = { _, _ -> if (networkReady) emptyList() else listOf(Problem.SAME_WIFI_NOT_JOINED) }
+        val m = manager()
+        m.connect("CC:DD", PhoneKind.IPHONE, "iPhone"); idle()
+        val oldChange = env.networkChanged!!
+        m.connect("EE:FF", PhoneKind.IPHONE, "iPhone 2"); idle()
+        networkReady = true
+        env.networkChanged!!(); idle()
+        oldChange()
+
+        advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
+
+        assertEquals(listOf("CARPLAY start WIRELESS SAME_WIFI"), starts)
+        assertEquals("EE:FF", carPlay.plan!!.phoneAddress)
+    }
+
     // --- #167: the stereo switches its radios off at ACC off ----------------------------------
 
     /** A connected wireless CarPlay session; [wifiOn] drives the Wi-Fi preflight. */
@@ -911,9 +929,6 @@ class SessionManagerTest {
         assertEquals(SessionState.Phase.Starting, active.phase)
         assertEquals(1, carPlay.plan!!.attempt)
         assertEquals("CC:DD", carPlay.plan!!.phoneAddress)
-        // Only one start for Wi-Fi's broadcast and the network watch together.
-        env.networkChanged?.invoke(); advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
-        assertEquals(2, starts.size)
     }
 
     @Test fun aNetworkChangeWhileWifiIsStillOffDoesNotStartTheHeldSession() {
@@ -924,7 +939,7 @@ class SessionManagerTest {
         carPlay.emit(AdapterEvent.Connected); idle()
         m.onWifiOff(); idle()
         assertTrue(m.state.value is SessionState.Blocked)
-        env.networkChanged!!(); advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
+        env.networkChanged?.invoke(); advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
         assertEquals(1, starts.size)
         m.onWifiOn(); advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
         assertEquals(2, starts.size)
@@ -985,17 +1000,68 @@ class SessionManagerTest {
         assertEquals("the restart is a new start: one switch-on of its own", 2, env.hotspotTries)
     }
 
-    @Test fun aNetworkChangeDuringTheSettleStillMakesOneStart() {
+    @Test fun wifiSettleUsesFreshPathsDespiteANetworkChange() {
         val m = connectedWirelessCarPlay()
         wifiOn = false
         m.onWifiOff(); idle()
         wifiOn = true
         m.onWifiOn(); idle()
         advance(SessionManager.NETWORK_SETTLE_MILLIS / 2)
-        env.networkChanged!!() // the Wi-Fi network comes up inside the settle
-        advance(SessionManager.NETWORK_SETTLE_MILLIS * 3); idle()
-        assertEquals(2, starts.size)
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        env.networkChanged?.invoke()
+        advance(SessionManager.NETWORK_SETTLE_MILLIS / 2); idle()
+        assertEquals(listOf("CARPLAY start WIRELESS WIFI_DIRECT", "CARPLAY start WIRELESS CAR_HOTSPOT"), starts)
         assertEquals(1, (m.state.value as SessionState.Active).attempt)
+        advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
+        assertEquals(2, starts.size)
+    }
+
+    @Test fun wakeEventsWaitForWifiEvenWhenHotspotCanStart() {
+        val m = connectedWirelessCarPlay()
+        wifiOn = false
+        m.onWifiOff(); idle()
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        problems = { _, _ -> emptyList() }
+
+        m.onSettingsChanged()
+        m.onBluetoothPhone("CC:DD", PhoneKind.IPHONE, "iPhone")
+        m.onBluetoothPhone("EE:FF", PhoneKind.IPHONE, "iPhone 2"); idle()
+        assertEquals(1, starts.size)
+        assertEquals(listOf(Problem.WIFI_OFF), (m.state.value as SessionState.Blocked).problems)
+
+        wifiOn = true
+        m.onWifiOn()
+        m.onSettingsChanged(); idle()
+        assertEquals(1, starts.size)
+        advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
+        assertEquals(listOf("CARPLAY start WIRELESS WIFI_DIRECT", "CARPLAY start WIRELESS CAR_HOTSPOT"), starts)
+        assertEquals("CC:DD", carPlay.plan!!.phoneAddress)
+    }
+
+    @Test fun pairingLossDuringWifiSettleDoesNotRestartTheHeldPhone() {
+        val m = connectedWirelessCarPlay()
+        wifiOn = false
+        m.onWifiOff(); idle()
+        wifiOn = true
+        m.onWifiOn(); idle()
+
+        m.onPairingLost("CC:DD", PhoneKind.IPHONE, "iPhone")
+        advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
+
+        assertEquals(1, starts.size)
+        assertEquals(listOf(Problem.PAIRING_LOST), (m.state.value as SessionState.Blocked).problems)
+    }
+
+    @Test fun explicitRetryCanSwitchToHotspotDuringTheWifiHold() {
+        val m = connectedWirelessCarPlay()
+        wifiOn = false
+        m.onWifiOff(); idle()
+        paths = listOf(WirelessPath.CAR_HOTSPOT)
+        problems = { _, _ -> emptyList() }
+
+        m.retry(); idle()
+
+        assertEquals(listOf("CARPLAY start WIRELESS WIFI_DIRECT", "CARPLAY start WIRELESS CAR_HOTSPOT"), starts)
     }
 
     @Test fun wifiOffWithNoSessionDoesNothing() {
@@ -1023,7 +1089,6 @@ class SessionManagerTest {
         m.onWifiOff(); idle()
         m.disconnect(); idle()
         assertEquals(SessionState.Idle, m.state.value)
-        assertTrue("the network watch ends", env.networkChanged == null)
         wifiOn = true
         m.onWifiOn(); advance(SessionManager.NETWORK_SETTLE_MILLIS); idle()
         assertEquals("Wi-Fi coming back starts nothing after Disconnect", 1, starts.size)

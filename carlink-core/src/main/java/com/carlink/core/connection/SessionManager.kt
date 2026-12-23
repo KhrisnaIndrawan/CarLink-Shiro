@@ -647,6 +647,7 @@ class SessionManager(
             environment.wirelessUnavailable(engine) -> note("Bluetooth $engine phone: wireless is not available on this stereo")
             environment.autoConnectPaused -> note("Bluetooth $engine phone: paused by the driver")
             usbHolds(engine) -> note("Bluetooth $engine phone: a $engine phone is on USB; not starting wireless")
+            heldWifiRequest() != null -> note("Bluetooth $engine phone: waiting for Wi-Fi to return")
             _state.value.isActive -> {
                 // Another phone reached the car while one is projecting: offer it, never take over
                 // (user request, 2026-10-09: "show that a device is available to switch").
@@ -847,18 +848,15 @@ class SessionManager(
         start(request)
     }
 
-    /**
-     * The driver changed a setting (a Wi-Fi password, the connection type): a blocked request
-     * checks again at once, so the fix shows without a Try again.
-     */
     /** "Forget and re-pair": the phone's connection record goes, so no stale path ranking survives. */
     fun forgetPhone(phoneAddress: String) = profiles.forget(phoneAddress)
 
+    /** Checks a blocked request again after a setting changes, unless it is already waiting to resume. */
     fun onSettingsChanged() {
         val blocked = _state.value as? SessionState.Blocked ?: return
         // The car hotspot is being switched on: its answer starts the session; a check now would cancel it
         // and show "the car hotspot is off" for good.
-        if (blocked.turningOnHotspot) return
+        if (blocked.turningOnHotspot || heldWifiRequest() != null) return
         note("settings changed; checking the blocked request again")
         retry()
     }
@@ -946,19 +944,23 @@ class SessionManager(
      */
     fun onWifiOn() {
         wifiOffAt = null
-        val held = wifiHold
-        if (held == null || (_state.value as? SessionState.Blocked)?.request !== held) return onSettingsChanged()
+        val held = heldWifiRequest() ?: return onSettingsChanged()
         note("Wi-Fi is back; starting the held ${held.engine} session again")
         networkRecheck?.let(main::removeCallbacks)
         val holdToken = token
         val resume = Runnable {
+            if (holdToken != token) return@Runnable
             networkRecheck = null
-            if (holdToken != token || wifiHold !== held || wifiOffAt != null || environment.autoConnectPaused) return@Runnable
-            begin(held, pathsFor(held), index = 0, token, warm = true)
+            if (heldWifiRequest() !== held || wifiOffAt != null || environment.autoConnectPaused) return@Runnable
+            wifiHold = null
+            begin(held, pathsFor(held), index = 0, holdToken, warm = true)
         }
         networkRecheck = resume
         main.postDelayed(resume, NETWORK_SETTLE_MILLIS)
     }
+
+    private fun heldWifiRequest(): SessionRequest? =
+        wifiHold?.takeIf { (_state.value as? SessionState.Blocked)?.request === it }
 
     private fun holdForWifi(request: SessionRequest) {
         note("Wi-Fi went off during the ${request.engine} session; holding it until Wi-Fi is back (not a failure)")
@@ -987,7 +989,6 @@ class SessionManager(
         wirelessRecoveryCount = 0
         wifiHold = request
         _state.value = SessionState.Blocked(request, listOf(Problem.WIFI_OFF))
-        watchForNetwork(request, pathsFor(request), 0, token)
     }
 
     private fun stopSession(driver: Boolean) {
@@ -1172,7 +1173,6 @@ class SessionManager(
             return
         }
         unwatchNetwork()
-        wifiHold = null
         // Only past the preflight: paging a blocked iPhone brought its Bluetooth link up, which
         // started the same blocked session again, several times a second (issue #20).
         if (warm) warmUp(request)
@@ -1671,19 +1671,19 @@ class SessionManager(
     private fun watchForNetwork(request: SessionRequest, paths: List<WirelessPath?>, index: Int, sessionToken: Int) {
         if (networkWatch != null) return // a re-check that is still blocked keeps the same watch and limit
         note("waiting for a Wi-Fi or Ethernet network to check the blocked start again")
+        fun currentBlock() = (_state.value as? SessionState.Blocked)
+            ?.takeIf { sessionToken == token && it.request === request }
+
         val recheck = Runnable {
+            val blocked = currentBlock() ?: return@Runnable
             networkRecheck = null
-            val blocked = _state.value as? SessionState.Blocked
-            if (sessionToken != token || blocked == null || blocked.request !== request || !blocked.problems.all { it in NETWORK_PROBLEMS } ||
-                environment.autoConnectPaused) return@Runnable unwatchNetwork()
-            // A session held for Wi-Fi (#167) waits for Wi-Fi itself: a car-hotspot preflight does not ask for it.
-            if (wifiHold === request && wifiOffAt != null) return@Runnable
+            if (blocked.problems.any { it !in NETWORK_PROBLEMS } || environment.autoConnectPaused) return@Runnable unwatchNetwork()
             note("a network changed; checking the blocked start again")
             begin(request, paths, index, sessionToken, warm = true)
         }
         networkWatch = environment.watchNetworks {
             main.post {
-                if (networkWatch == null) return@post
+                if (networkWatch == null || currentBlock() == null) return@post
                 // A network that comes up reports several changes within a second: one re-check for them.
                 networkRecheck?.let(main::removeCallbacks)
                 networkRecheck = recheck
