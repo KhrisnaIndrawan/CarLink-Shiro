@@ -5,6 +5,7 @@ import com.carlink.core.connection.DeviceSignals
 import com.carlink.core.connection.FailureReason
 import com.carlink.core.connection.PathHealth
 import com.carlink.core.connection.ProjectionMetrics
+import com.carlink.core.connection.TryRecord
 import com.carlink.core.core.Engine
 import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.Transport
@@ -201,7 +202,10 @@ object GitHubIssueReport {
     fun sentRecently(key: String, sentKey: String?, sentAtMillis: Long, nowMillis: Long): Boolean =
         key == sentKey && nowMillis - sentAtMillis in 0 until RESEND_WINDOW_MILLIS
 
-    fun build(facts: Facts, repo: ReleaseRepo = ReleaseRepo.current): Report {
+    fun build(all: Facts, repo: ReleaseRepo = ReleaseRepo.current): Report {
+        val facts = all.copy(log = all.log.filterNot {
+            it.source == LogSource.CARLINK && TryRecord.parse(it.text.removePrefix("CarLink: ")) != null
+        })
         fun url(fields: Map<String, String>) = issueUrl(repo, fields)
         // GitHub's Android app drops form fields. The login redirect keeps them in the phone browser.
         fun qrUrl(fields: Map<String, String>) =
@@ -491,7 +495,8 @@ object GitHubIssueReport {
         val number = sessionNumber(start) ?: return null
         if (!start.text.startsWith("CarLink: start CARPLAY WIRELESS ") ||
             session.sessionNumber?.let { it != number } == true) return null
-        val end = nextStartTime(log, start)
+        val since = log.subList(0, log.indexOf(start) + 1)
+        val end = nextStartTime(since, start)
         val hotspot = if (session.path == WirelessPath.CAR_HOTSPOT) HotspotProgress() else null
         var latestBringUp = true
         var pathSeen = false
@@ -502,7 +507,7 @@ object GitHubIssueReport {
         var requested: Int? = null
         var channel: Int? = null
         var radioSeen = false
-        for (line in log) { // newest first
+        for (line in since) { // newest first
             if (line.timeMillis < start.timeMillis) break
             if (line.timeMillis >= end) continue
             if (line.source == LogSource.CARLINK && line.text.endsWith(" #s$number")) {
@@ -599,9 +604,11 @@ object GitHubIssueReport {
     fun timeline(log: List<LogLine>, engine: Engine): String? {
         val start = lastStart(log, engine) ?: return null
         val tag = Regex("#s${sessionNumber(start) ?: return null}\\b")
-        val end = nextStartTime(log, start)
+        // An earlier process's lines can carry later dates (the clock went back): they stand after the start in this newest-first list.
+        val since = log.subList(0, log.indexOf(start) + 1)
+        val end = nextStartTime(since, start)
         val engineSource = if (engine == Engine.CARPLAY) LogSource.CARPLAY else LogSource.ANDROID_AUTO
-        val steps = log.asReversed().filter { it.timeMillis >= start.timeMillis && it.timeMillis < end }.mapNotNull { line ->
+        val steps = since.asReversed().filter { it.timeMillis >= start.timeMillis && it.timeMillis < end }.mapNotNull { line ->
             val name = when {
                 line.source == LogSource.CARLINK && tag.containsMatchIn(line.text) ->
                     line.text.removePrefix("CarLink: ").replace(tag, "").trim().let { if (it.length > 48) it.take(47) + "…" else it }

@@ -323,7 +323,7 @@ object AaSessionSettings {
     private const val MIN_WIDTH_DP = 748
     private const val MIN_HEIGHT_DP = 450
 
-    /** Writes [values] into DiAuto's settings in ":aa". Blocking IPC: call off the main thread. */
+    /** Writes [values] into DiAuto's settings in ":aa". Blocking IPC: call off the main thread. Throws [com.carlink.core.engine.EngineSettingsException] when ":aa" did not take them. */
     fun apply(context: Context, values: AaSessionValues) {
         val bundle = Bundle()
         values.values.forEach { (key, value) ->
@@ -335,6 +335,8 @@ object AaSessionSettings {
                 is Set<*> -> bundle.putStringArrayList(key, ArrayList(value.map { it.toString() }))
             }
         }
-        AndroidAutoSettings.write(context, bundle)
+        if (!AndroidAutoSettings.write(context, bundle)) {
+            throw com.carlink.core.engine.EngineSettingsException("Android Auto did not take its settings")
+        }
     }
 }
