@@ -36,6 +36,13 @@ class CarBrandTest {
         assertEquals(CarBrand.MAZDA, store().chosen())
     }
 
+    @Test fun dsIsASelectableGenericCarBrand() {
+        assertEquals("DS", CarBrand.DS.displayName)
+        assertEquals(VehicleProfile.GENERIC, CarBrand.DS.profile)
+        assertTrue(CarBrand.DS.luxury)
+        assertFalse(CarBrand.DS.motorcycle)
+    }
+
     @Test fun popularBrandsComeFirstThenLuxuryThenOther() {
         val all = CarBrand.entries
         assertEquals(CarBrand.MARUTI_SUZUKI, all.first())

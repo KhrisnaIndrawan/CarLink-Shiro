@@ -54,7 +54,10 @@ data class ReleaseInfo(
     val apkUrl: String,
     /** The APK's size in bytes, or 0 when GitHub did not say. */
     val apkSize: Long,
-    val checksumUrl: String,
+    /** The APK's `.sha256` asset, read only when GitHub gave no [sha256]; null when there is none. */
+    val checksumUrl: String?,
+    /** The APK's SHA-256 (lowercase hex) as GitHub computed it at the upload, or null when it did not say. */
+    val sha256: String? = null,
 )
 
 /** The result of reading GitHub's "latest release" answer. */
@@ -69,10 +72,11 @@ sealed interface ParsedRelease {
  * Parses `GET /repos/{owner}/{repo}/releases/latest`. That endpoint already skips drafts and
  * pre-releases; they are rejected here as well. The tag, APK name and checksum must match
  * the selected repository, and both assets must come from that exact GitHub release.
+ * Upstream can also use the APK digest supplied by GitHub. Shiro requires its checksum file.
  *
- * [abis] is the device's `Build.SUPPORTED_ABIS`, preferred first: when the primary ABI has both
- * an APK and its checksum (`CarLink-X.Y.Z-<abi>.apk[.sha256]`), they are taken instead of the
- * universal pair (smaller download); releases up to 1.0.18 have only the universal pair.
+ * [abis] is the device's `Build.SUPPORTED_ABIS`, preferred first: when the primary ABI has an
+ * APK (`CarLink-X.Y.Z-<abi>.apk`) with a checksum of its own, it is taken instead of the
+ * universal one (smaller download); releases up to 1.0.18 have only the universal one.
  */
 object ReleaseParser {
     fun parse(json: String, abis: List<String> = emptyList(), repo: ReleaseRepo = ReleaseRepo.UPSTREAM): ParsedRelease {
@@ -83,7 +87,7 @@ object ReleaseParser {
     }
 
     /**
-     * "Get test versions": the highest usable version in `GET /repos/{owner}/{repo}/releases` (a
+     * The Beta channel: the highest usable version in `GET /repos/{owner}/{repo}/releases` (a
      * JSON array), pre-releases included; drafts never. A pre-release uses the same tag format and
      * assets as a release, so it is verified exactly the same way. [ParsedRelease.Unusable] when none is.
      */
@@ -102,37 +106,50 @@ object ReleaseParser {
         val tag = release.optString("tag_name").trim()
         val version = repo.parseTag(tag) ?: return ParsedRelease.Unusable(ParsedRelease.Reason.MALFORMED_TAG)
         val assets = release.optJSONArray("assets")
-        val found = HashMap<String, Pair<String, Long>>() // asset name -> (url, size)
+        val found = HashMap<String, Asset>()
         for (i in 0 until (assets?.length() ?: 0)) {
             val asset = assets!!.optJSONObject(i) ?: continue
             val url = asset.optString("browser_download_url")
             val name = asset.optString("name")
             if (url != "${repo.downloadPrefix}$tag/$name") continue
-            found[name] = url to asset.optLong("size", 0L)
+            val digest = if (repo == ReleaseRepo.UPSTREAM) parseDigest(asset.optString("digest")) else null
+            found[name] = Asset(url, asset.optLong("size", 0L), digest)
         }
         // Only the primary ABI: a later one could move an x86_64 unit off translated arm64, or an
         // arm64 unit to 32-bit. Its APK only with its own checksum, never the universal one's.
-        val abi = abis.firstOrNull()?.takeIf { repo.apkName(version, it) in found && repo.checksumName(version, it) in found }
+        val abi = abis.firstOrNull()?.takeIf {
+            val own = found[repo.apkName(version, it)]
+            own != null && (own.sha256 != null || repo.checksumName(version, it) in found)
+        }
         val apk = found[repo.apkName(version, abi)] ?: return ParsedRelease.Unusable(ParsedRelease.Reason.NO_APK)
-        val checksum = found[repo.checksumName(version, abi)]?.first
-            ?: return ParsedRelease.Unusable(ParsedRelease.Reason.NO_CHECKSUM)
+        val checksumUrl = found[repo.checksumName(version, abi)]?.url
+        if (apk.sha256 == null && checksumUrl == null) return ParsedRelease.Unusable(ParsedRelease.Reason.NO_CHECKSUM)
         return ParsedRelease.Usable(ReleaseInfo(
             tag = tag,
             version = version,
             title = release.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: "CarLink $version",
             notes = release.optString("body").takeIf { it != "null" }.orEmpty(),
-            apkUrl = apk.first,
-            apkSize = apk.second.coerceAtLeast(0L),
-            checksumUrl = checksum,
+            apkUrl = apk.url,
+            apkSize = apk.size.coerceAtLeast(0L),
+            checksumUrl = checksumUrl,
+            sha256 = apk.sha256,
         ))
     }
+
+    private class Asset(val url: String, val size: Long, val sha256: String?)
+
+    /** The hex SHA-256 from an asset's `digest` (`sha256:<hex>`); null for none or another algorithm. */
+    private fun parseDigest(digest: String): String? =
+        digest.trim().lowercase().takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.takeIf { it.matches(HEX_SHA256) }
 
     /**
      * The hex SHA-256 from a `.sha256` file: the bare digest, or `sha256sum` output
      * (`<digest>  CarLink-X.Y.Z.apk`). Null when the file holds anything else.
      */
     fun parseChecksum(text: String): String? =
-        text.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        text.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()?.takeIf { it.matches(HEX_SHA256) }
+
+    private val HEX_SHA256 = Regex("[0-9a-f]{64}")
 }
 
 /**

@@ -73,6 +73,7 @@ class CarPlaySettingsTest {
         assertEquals(100 to 300, buffers(AudioDelay.LOW))
         assertEquals(300 to 300, buffers(AudioDelay.NORMAL))
         assertEquals(500 to 1000, buffers(AudioDelay.HIGH))
+        assertEquals(500 to 3000, buffers(AudioDelay.VERY_HIGH))
         // Every value is one DiPlay keeps (MediaAudioBuffer presets), and it reaches DiPlay's preferences.
         CarPlaySettingsPolicy.apply(app, map(UnifiedSettings(audioDelay = AudioDelay.LOW)))
         assertEquals(100, AirPlayPersistence.loadMediaBufferMillis(app, wireless = false))
@@ -80,6 +81,9 @@ class CarPlaySettingsTest {
         CarPlaySettingsPolicy.apply(app, map(UnifiedSettings(audioDelay = AudioDelay.HIGH)))
         assertEquals(500, AirPlayPersistence.loadMediaBufferMillis(app, wireless = false))
         assertEquals(1000, AirPlayPersistence.loadMediaBufferMillis(app, wireless = true))
+        CarPlaySettingsPolicy.apply(app, map(UnifiedSettings(audioDelay = AudioDelay.VERY_HIGH)))
+        assertEquals(500, AirPlayPersistence.loadMediaBufferMillis(app, wireless = false))
+        assertEquals(3000, AirPlayPersistence.loadMediaBufferMillis(app, wireless = true))
     }
 
     @Test fun soundSettingsReachDiPlaysAudioHooks() {
@@ -100,11 +104,24 @@ class CarPlaySettingsTest {
         assertFalse(CarPlaySettingsPolicy.resumeMusic)
     }
 
+    /** The board chip is DiPlay's I2C target only once its path is known; off goes back to the offline identity. */
+    @Test fun boardMfiSelectsTheI2cTargetOnceFound() {
+        CarPlaySettingsPolicy.apply(app, map(UnifiedSettings(useBoardMfi = true, boardMfiPath = "/dev/i2c-3")))
+        assertEquals(com.shilapi.xcertplay.orchestration.MfiTarget.I2C, AirPlayPersistence.loadMfiTarget(app))
+        assertEquals("/dev/i2c-3", AirPlayPersistence.loadMfiI2cPath(app))
+        CarPlaySettingsPolicy.apply(app, map())
+        assertEquals(com.shilapi.xcertplay.orchestration.MfiTarget.LOCAL, AirPlayPersistence.loadMfiTarget(app))
+    }
+
     /** The live size areas: every preset, the saved width and its neighbours 5 and 10 % either way. */
     @Test fun liveSizeAreasIncludeTheSavedWidth() {
         AirPlayPersistence.saveWidthPhysicalMm(app, 165)
         CarPlaySettingsPolicy.apply(app, map(UnifiedSettings(interfaceSize = InterfaceSize.CUSTOM)))
         assertEquals(listOf(220, 180, 150, 120, 165, 179, 172, 159, 154), CarPlayHostIntegration.liveSizeWidthsMm)
+    }
+
+    @Test fun androidAutosSizeDoesNotReachCarPlay() { // #97
+        assertEquals(150, map(UnifiedSettings(interfaceSize = InterfaceSize.LARGE, androidAutoSize = InterfaceSize.SMALL)).widthPhysicalMm)
     }
 
     @Test fun customSizePercentRoundTrips() {

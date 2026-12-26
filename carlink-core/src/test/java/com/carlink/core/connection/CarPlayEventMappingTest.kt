@@ -81,6 +81,49 @@ class CarPlayEventMappingTest {
         assertEquals(emptyList<AdapterEvent>(), CarPlaySessionTracker(Transport.WIRELESS).onWiredStartSession())
     }
 
+    /** #39: DiPlay looks for a silent chip for ever; the driver was told to check the iPhone's Bluetooth. */
+    @Test fun aSilentMfiChipEndsTheSessionAndIsNamed() {
+        val tracker = CarPlaySessionTracker(Transport.WIRELESS, boardChip = true)
+        tracker.started()
+        assertEquals(listOf(AdapterEvent.CarPlayAccessoryChanged(CarPlayAccessoryWait.Detection)),
+            tracker.onStatus(CarPlayStatus.DiscoveringMfi))
+        val failed = tracker.onStatus(CarPlayStatus.WaitingForMfi).single() as AdapterEvent.Failed
+        assertEquals(FailureReason.MFI_CHIP, failed.reason)
+        assertEquals(com.carlink.core.core.LinkProblem.MFI_CHIP_SILENT, failed.reason.toLinkProblem())
+        assertFalse("another path has the same chip", failed.reason.pathRelated)
+        assertTrue(tracker.finished)
+    }
+
+    /** #39: the chip answered the search and failed later; that was reported as a Bluetooth or USB problem. */
+    @Test fun aChipThatFailsAfterTheSearchIsNamed() {
+        val messages = listOf("I2C_RDWR failed: errno=121 (Remote I/O error)", "I2C_RDWR returned an incomplete I2C transfer",
+            "MFi authentication failed (error code unavailable)", "Certificate length 0 is outside 1..65525", "Invalid signature length 65535")
+        for ((transport, stage) in listOf(Transport.WIRELESS to CarPlayStatus.RunningWireless, Transport.USB to CarPlayStatus.RunningControl))
+            for (message in messages) {
+                val tracker = CarPlaySessionTracker(transport, maxUnboundedRetries = 1, boardChip = true)
+                tracker.started()
+                tracker.onStatus(stage)
+                val failure = HostState.Retrying(1, null, 2_000L, CarPlayStatus.Failed(message), "r")
+                assertEquals("$transport $message", FailureReason.MFI_CHIP, (tracker.onHostState(failure).single() as AdapterEvent.Retrying).reason)
+                tracker.onStatus(stage)
+                assertEquals("$transport $message", listOf(AdapterEvent.Failed(FailureReason.MFI_CHIP, message)), tracker.onHostState(failure))
+            }
+        assertEquals("the chip answered with an error", FailureReason.AUTHENTICATION, CarPlayEventMapping.classify(
+            CarPlayStatus.Failed("MFi authentication failed with error 0x5"), CarPlayStatus.RunningWireless, Transport.WIRELESS, boardChip = true).reason)
+    }
+
+    /** #39: with the switch off no failure is the chip's, also when a network's name happens to look like one. */
+    @Test fun withoutTheBoardChipNoFailureIsNamedAfterIt() {
+        fun reason(message: String, stage: CarPlayStatus) =
+            CarPlayEventMapping.classify(CarPlayStatus.Failed(message), stage, Transport.WIRELESS).reason
+        assertEquals(FailureReason.WIFI_SETUP_FAILED, reason("Could not start DIRECT-I2c-CarLink", CarPlayStatus.StartingHotspot))
+        assertEquals(FailureReason.AUTHENTICATION, reason("MFi authentication failed (error code unavailable)", CarPlayStatus.RunningWireless))
+        val tracker = CarPlaySessionTracker(Transport.WIRELESS)
+        tracker.started()
+        tracker.onStatus(CarPlayStatus.WaitingForMfi)
+        assertFalse(tracker.finished)
+    }
+
     @Test fun nullStatusIsNeverTheEndOfASession() {
         val tracker = CarPlaySessionTracker(Transport.WIRELESS)
         tracker.started()
@@ -88,6 +131,18 @@ class CarPlayEventMappingTest {
         assertFalse(tracker.finished)
         assertEquals(listOf(AdapterEvent.Ended(byUser = true)), tracker.onHostState(HostState.Closed))
         assertTrue(tracker.finished)
+    }
+
+    /** #126: DiPlay's decoder failing at configure or on frames reaches the session before the first frame only. */
+    @Test fun decoderFailuresBeforeTheFirstFrameAreReported() {
+        val tracker = CarPlaySessionTracker(Transport.WIRELESS)
+        tracker.started()
+        val detail = "decoder failed api=29 stage=Config error=IllegalStateException"
+        assertEquals(listOf(AdapterEvent.PictureDecoderFailed(detail)), tracker.onDecoderFailed(detail))
+        assertFalse(tracker.finished)
+        tracker.onHostState(HostState.FirstFrame)
+        assertEquals("a picture on screen is not a failed one", emptyList<AdapterEvent>(),
+            tracker.onDecoderFailed(detail))
     }
 
     @Test fun connectedOnlyAtTheFirstFrame() {
@@ -182,7 +237,8 @@ class CarPlayEventMappingTest {
             Triple(CarPlayStatus.Failed("Could not establish EXISTING_WIFI hotspot: Configured Wi-Fi does not match the connected network"),
                 CarPlayStatus.StartingHotspot, FailureReason.WIFI_SETUP_FAILED),
             // #11: a screen with no Wi-Fi Direct.
-            Triple(CarPlayStatus.Failed("Could not establish WIFI_P2P hotspot: Wi-Fi P2P createGroup failed: Wi-Fi P2P is unsupported (code=1)"),
+            Triple(com.shilapi.xcertplay.network.WifiDirectSupport.unsupported().let {
+                CarPlayStatus.Failed("Could not establish WIFI_P2P hotspot: ${it.message}", startupFailure = it.reason, knownCause = it.knownCause) },
                 CarPlayStatus.StartingHotspot, FailureReason.WIFI_SETUP_FAILED),
             // #11: the FYT module route cannot open its port, or the stock app holds it.
             Triple(CarPlayStatus.Failed("the stereo's Bluetooth module port /dev/rf_serial cannot be opened: Permission denied"),
@@ -204,7 +260,7 @@ class CarPlayEventMappingTest {
         tracker.started()
         tracker.onStatus(CarPlayStatus.StartingHotspot)
         val reset = CarPlayStatus.Failed("Wi-Fi Direct needs a reset", wifiResetRequired = true)
-        assertEquals(listOf(AdapterEvent.Failed(FailureReason.WIFI_SETUP_FAILED, reset.message)), tracker.onStatus(reset))
+        assertEquals(listOf(AdapterEvent.Failed(FailureReason.WIFI_DIRECT_TAKEN, reset.message)), tracker.onStatus(reset))
         assertTrue(tracker.lastFailure!!.wifiResetRequired)
     }
 
