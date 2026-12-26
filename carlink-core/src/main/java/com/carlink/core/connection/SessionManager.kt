@@ -1726,6 +1726,15 @@ class SessionManager(
         main.postDelayed(watchdog, (due - clock()).coerceAtLeast(0))
     }
 
+    private val Attempt.waitingForAccessory: Boolean
+        get() = stage == ProgressStage.WAITING_FOR_PHONE && adapters.getValue(plan.engine).waitingForAccessory
+
+    private fun accessoryTimeout(a: Attempt) {
+        val detail = "the CarPlay accessory or its USB permission was not ready"
+        profiles.recordFailure(a.request, a.plan.path, FailureReason.AUTHENTICATION.name, a.stage, detail)
+        failSession(a, FailureReason.AUTHENTICATION, detail)
+    }
+
     private fun onWatchdog() {
         val a = attempt ?: return
         val current = _state.value as? SessionState.Active ?: return
@@ -1738,11 +1747,14 @@ class SessionManager(
             // A phone that is clearly the other kind never answers: the fix now, not after two more rounds
             // (tablet 2026-12-24 #s15: an iPhone set to Android Auto showed "Try again" for 30 s).
             // One that answered before gets the usual rounds: it does speak this engine's language.
-            if (a.stage == ProgressStage.WAITING_FOR_PHONE && !phoneAnswered && endedAsWrongType(a, FailureReason.PHONE_DID_NOT_ANSWER)) return
-            hint(a, inStage)
+            if (!a.waitingForAccessory) {
+                if (a.stage == ProgressStage.WAITING_FOR_PHONE && !phoneAnswered && endedAsWrongType(a, FailureReason.PHONE_DID_NOT_ANSWER)) return
+                hint(a, inStage)
+            }
         }
         unansweredTry()?.deadlineAt?.let { end ->
             if (now < end) return armWatchdog()
+            if (a.waitingForAccessory) return accessoryTimeout(a)
             val waited = "the phone did not answer over ${bluetoothName(bluetoothTry!!.route)} in ${(now - a.startedAt) / 1000} s"
             profiles.recordFailure(a.request, a.plan.path, FailureReason.PHONE_DID_NOT_ANSWER.name, a.stage, waited)
             return failSession(a, FailureReason.PHONE_DID_NOT_ANSWER, waited)
@@ -1793,6 +1805,11 @@ class SessionManager(
         val (action, used) = StallPlaybook.next(StallPlaybook.actions(plan.engine, plan.transport, stage),
             recoveries[key] ?: 0, a.index + 1 < a.paths.size && !a.decoderBroken)
         recoveries[key] = used
+        // Keep the full plug-in and permission window. A phone nudge cannot resolve an MFi wait.
+        if (a.waitingForAccessory) {
+            if (action == RecoveryAction.NUDGE) return
+            return accessoryTimeout(a)
+        }
         val usual = profiles.usualMillis(request, plan.path, stage)
         val phaseName = StallPlaybook.phaseName(stage)
         note("stall: ${plan.engine} ${phaseName.lowercase()} on ${where(plan.path, plan.selfMode)} has taken $waited ms " +

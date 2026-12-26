@@ -18,6 +18,9 @@ import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 interface EngineAdapter {
     val engine: Engine
 
+    /** The phone cannot answer yet because the accessory or its permission is still pending. */
+    val waitingForAccessory: Boolean get() = false
+
     /**
      * At main-process start with [hasSession]: [decide] gets whether the engine still shows a
      * picture the driver is using (then it is kept), once the adapter knows. Default: not projecting.

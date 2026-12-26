@@ -2219,9 +2219,72 @@ class SessionManagerTest {
         assertTrue(failed.detail!!.startsWith("unplug the phone and plug it in again"))
     }
 
-    // --- A wired start that is lost once (#97) ---------------------------------------------------
+    // --- Accessory setup happens before the iPhone is called -------------------------------------
 
     private val carPlayHooks = FakeCarPlayHooks()
+    private fun wirelessCarPlayManager(): SessionManager {
+        paths = listOf(WirelessPath.WIFI_DIRECT)
+        return SessionManager(mapOf(Engine.CARPLAY to CarPlayAdapter(carPlayHooks), Engine.ANDROID_AUTO to androidAuto), env,
+            applySettings = { applied += it }, worker = { it.run() }, profiles = profiles)
+            .also { it.connect("AA:BB", PhoneKind.IPHONE, "iPhone"); idle() }
+    }
+
+    @Test fun wirelessMfiWaitDoesNotBlameAnIphoneThatWasNeverCalled() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.WaitingForMfi); idle()
+        advance(25_186)
+        assertEquals(null, active(m).notice)
+        advance(4_815)
+        val failed = m.state.value as SessionState.Failed
+        assertEquals(FailureReason.AUTHENTICATION, failed.reason)
+        assertEquals(LinkProblem.CARPLAY_AUTH_FAILED, failed.toLinkState().problem)
+    }
+
+    @Test fun wiredMfiWaitDoesNotAskToReplugThePhone() {
+        val m = wiredManager()
+        carPlayHooks.status(CarPlayStatus.WaitingForMfi); idle()
+        advance(60_001)
+        assertEquals(FailureReason.AUTHENTICATION, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun aPendingModulePermissionKeepsTheWholeWiredWindow() {
+        val m = wiredManager()
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        advance(59_999)
+        assertEquals(null, active(m).notice)
+        advance(2)
+        assertEquals(FailureReason.AUTHENTICATION, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun aStuckMfiDiscoveryDoesNotBlameBluetooth() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.DiscoveringMfi); idle()
+        advance(30_001)
+        assertEquals(FailureReason.AUTHENTICATION, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun wiredMfiWaitEndsWhenTheAccessoryBecomesReady() {
+        val m = wiredManager()
+        carPlayHooks.status(CarPlayStatus.WaitingForMfi); idle()
+        advance(5_000)
+        carPlayHooks.status(CarPlayStatus.MfiReady)
+        carPlayHooks.status(CarPlayStatus.WaitingForIphone); idle()
+        advance(55_001)
+        assertEquals(FailureReason.USB, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun wirelessMfiWaitEndsWhenTheAccessoryBecomesReady() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.WaitingForMfi); idle()
+        advance(5_000)
+        carPlayHooks.status(CarPlayStatus.MfiReady)
+        carPlayHooks.status(CarPlayStatus.ConnectingBluetooth); idle()
+        advance(25_001)
+        assertEquals(FailureReason.PHONE_DID_NOT_ANSWER, (m.state.value as SessionState.Failed).reason)
+    }
+
+    // --- A wired start that is lost once (#97) ---------------------------------------------------
+
     private fun wiredManager(): SessionManager {
         WiredDrops.clear()
         usbPresent = true

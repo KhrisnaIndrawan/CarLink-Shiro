@@ -241,6 +241,8 @@ class CarPlaySessionTracker(
 ) {
     private val stages = CarPlayEventMapping.stages(transport)
     private var lastStage: CarPlayStatus? = null
+    var waitingForMfi = false
+        private set
     private var lastProgress: ProgressStage? = null
     private var projecting = false
     private var everConnected = false
@@ -272,6 +274,10 @@ class CarPlaySessionTracker(
 
     fun onStatus(status: CarPlayStatus?): List<AdapterEvent> {
         if (finished) return emptyList()
+        waitingForMfi = when (status) {
+            CarPlayStatus.DiscoveringMfi, CarPlayStatus.WaitingForMfi, CarPlayStatus.RequestingMfiPermission -> true
+            else -> false
+        }
         // The board's own chip is silent: not the iPhone's fault, and DiPlay would look for it for ever.
         if (boardChip && status == CarPlayStatus.WaitingForMfi) {
             return finish(failed(CarPlayFailure(FailureReason.MFI_CHIP, hard = true,
@@ -349,6 +355,7 @@ class CarPlaySessionTracker(
     fun phoneLeft(): List<AdapterEvent> = if (finished) emptyList() else finish(AdapterEvent.Ended(byUser = false))
 
     private fun onRetrying(state: HostState.Retrying): List<AdapterEvent> {
+        waitingForMfi = false
         projecting = false
         lastProgress = null
         val failure = CarPlayEventMapping.classify(state.failure, lastStage, transport, externalBluetooth, boardChip)
