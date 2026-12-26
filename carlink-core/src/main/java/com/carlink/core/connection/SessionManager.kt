@@ -13,6 +13,7 @@ import com.carlink.core.diagnostics.LogMasking
 import com.carlink.core.settings.WirelessPath
 import com.shilapi.xcertplay.airplay.CarPlayRetrySignal
 import com.shilapi.xcertplay.network.WirelessStartupPolicy
+import com.shilapi.xcertplay.orchestration.CarPlayController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -503,6 +504,7 @@ class SessionManager(
         var connectedOnce = false
         /** The engine's screen waits for CarLink to come to front ([AdapterEvent.HostDeferred]): the phone was not asked yet. */
         var hostDeferred = false
+        var accessoryWait: CarPlayAccessoryWait? = null
         /** The phone was linked with this screen's own Bluetooth when it began. */
         var linkedAtStart = false
         /** The engine's last progress or retry report: its dial may have just started. */
@@ -1495,6 +1497,21 @@ class SessionManager(
         a.engineMovedAt = clock()
         when (event) {
             is AdapterEvent.Progress -> onProgress(a, current, event)
+            is AdapterEvent.CarPlayAccessoryChanged -> {
+                if (current.phase == SessionState.Phase.Connected || a.accessoryWait == event.wait) return
+                val now = clock()
+                if (a.accessoryWait != null && event.wait != CarPlayAccessoryWait.Permission) a.restartClock(now)
+                a.accessoryWait = event.wait
+                if (event.wait == null) unansweredTry()?.let { it.deadlineAt = now + tryMillis(it.route) }
+                enterStage(a, a.stage, now)
+                a.phoneSilent = false
+                val phase = (current.phase as? SessionState.Phase.Progress)
+                    ?.takeIf { it.stage == ProgressStage.PHONE_NOT_ANSWERING }
+                    ?.copy(stage = ProgressStage.WAITING_FOR_PHONE) ?: current.phase
+                val notice = current.notice?.takeUnless { it.kind == Notice.Kind.PHONE_NOT_ANSWERING }
+                _state.value = current.copy(phase = phase, notice = notice)
+                armWatchdog()
+            }
             is AdapterEvent.HostDeferred -> {
                 a.hostDeferred = event.waiting
                 if (event.waiting) main.removeCallbacks(watchdog)
@@ -1712,11 +1729,26 @@ class SessionManager(
         return maxOf(learned, AdaptiveDeadlines.bounds(null, a.request.transport).default)
     }
 
+    /** No phone nudge or transport change can answer Android's USB prompt. */
+    private fun accessoryDeadline(a: Attempt): Long? = when (a.accessoryWait) {
+        CarPlayAccessoryWait.Detection -> {
+            val rounds = StallPlaybook.actions(a.plan.engine, a.plan.transport, a.stage).size
+            minOf(a.stageSince + stageDeadline(a) * rounds, a.startedAt + totalDeadline(a))
+        }
+        // Let the controller deliver its result before the session watchdog intervenes.
+        CarPlayAccessoryWait.Permission -> a.stageSince + CarPlayController.PERMISSION_POLL_TIMEOUT_MILLIS + 5_000L
+        null -> null
+    }
+
     private fun armWatchdog() {
         main.removeCallbacks(watchdog)
         val a = attempt ?: return
         if (a.hostDeferred) return
         if ((_state.value as? SessionState.Active)?.phase == SessionState.Phase.Connected) return
+        accessoryDeadline(a)?.let {
+            main.postDelayed(watchdog, (it - clock()).coerceAtLeast(0))
+            return
+        }
         val deadline = stageDeadline(a)
         var due = a.stageSince + deadline * (a.expiries + 1)
         if (!a.hinted) due = minOf(due, a.stageSince + hintAfter(a, deadline))
@@ -1726,11 +1758,10 @@ class SessionManager(
         main.postDelayed(watchdog, (due - clock()).coerceAtLeast(0))
     }
 
-    private val Attempt.waitingForAccessory: Boolean
-        get() = stage == ProgressStage.WAITING_FOR_PHONE && adapters.getValue(plan.engine).waitingForAccessory
-
     private fun accessoryTimeout(a: Attempt) {
-        val detail = "the CarPlay accessory or its USB permission was not ready"
+        val detail = if (a.accessoryWait == CarPlayAccessoryWait.Permission)
+            "CarPlay accessory setup timed out waiting for Android USB access"
+        else "the CarPlay accessory was not ready"
         profiles.recordFailure(a.request, a.plan.path, FailureReason.AUTHENTICATION.name, a.stage, detail)
         failSession(a, FailureReason.AUTHENTICATION, detail)
     }
@@ -1740,6 +1771,10 @@ class SessionManager(
         val current = _state.value as? SessionState.Active ?: return
         if (current.phase == SessionState.Phase.Connected) return
         val now = clock()
+        accessoryDeadline(a)?.let {
+            if (now < it) return armWatchdog()
+            return accessoryTimeout(a)
+        }
         val deadline = stageDeadline(a)
         val inStage = now - a.stageSince
         if (!a.hinted && inStage >= hintAfter(a, deadline)) {
@@ -1747,14 +1782,11 @@ class SessionManager(
             // A phone that is clearly the other kind never answers: the fix now, not after two more rounds
             // (tablet 2026-12-24 #s15: an iPhone set to Android Auto showed "Try again" for 30 s).
             // One that answered before gets the usual rounds: it does speak this engine's language.
-            if (!a.waitingForAccessory) {
-                if (a.stage == ProgressStage.WAITING_FOR_PHONE && !phoneAnswered && endedAsWrongType(a, FailureReason.PHONE_DID_NOT_ANSWER)) return
-                hint(a, inStage)
-            }
+            if (a.stage == ProgressStage.WAITING_FOR_PHONE && !phoneAnswered && endedAsWrongType(a, FailureReason.PHONE_DID_NOT_ANSWER)) return
+            hint(a, inStage)
         }
         unansweredTry()?.deadlineAt?.let { end ->
             if (now < end) return armWatchdog()
-            if (a.waitingForAccessory) return accessoryTimeout(a)
             val waited = "the phone did not answer over ${bluetoothName(bluetoothTry!!.route)} in ${(now - a.startedAt) / 1000} s"
             profiles.recordFailure(a.request, a.plan.path, FailureReason.PHONE_DID_NOT_ANSWER.name, a.stage, waited)
             return failSession(a, FailureReason.PHONE_DID_NOT_ANSWER, waited)
@@ -1805,11 +1837,6 @@ class SessionManager(
         val (action, used) = StallPlaybook.next(StallPlaybook.actions(plan.engine, plan.transport, stage),
             recoveries[key] ?: 0, a.index + 1 < a.paths.size && !a.decoderBroken)
         recoveries[key] = used
-        // Keep the full plug-in and permission window. A phone nudge cannot resolve an MFi wait.
-        if (a.waitingForAccessory) {
-            if (action == RecoveryAction.NUDGE) return
-            return accessoryTimeout(a)
-        }
         val usual = profiles.usualMillis(request, plan.path, stage)
         val phaseName = StallPlaybook.phaseName(stage)
         note("stall: ${plan.engine} ${phaseName.lowercase()} on ${where(plan.path, plan.selfMode)} has taken $waited ms " +

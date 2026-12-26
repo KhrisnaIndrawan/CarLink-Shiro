@@ -71,7 +71,6 @@ class CarPlayAdapter internal constructor(
     })
 
     override val engine: Engine = Engine.CARPLAY
-    override val waitingForAccessory: Boolean get() = tracker?.waitingForMfi == true
 
     private val main = Handler(Looper.getMainLooper())
     private var listener: ((AdapterEvent) -> Unit)? = null

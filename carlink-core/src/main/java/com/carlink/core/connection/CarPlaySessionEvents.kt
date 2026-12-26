@@ -241,8 +241,7 @@ class CarPlaySessionTracker(
 ) {
     private val stages = CarPlayEventMapping.stages(transport)
     private var lastStage: CarPlayStatus? = null
-    var waitingForMfi = false
-        private set
+    private var accessoryWait: CarPlayAccessoryWait? = null
     private var lastProgress: ProgressStage? = null
     private var projecting = false
     private var everConnected = false
@@ -263,21 +262,18 @@ class CarPlaySessionTracker(
     /** A `WIRELESS_TIMING` milestone of the running wireless bring-up ([CarPlayEventMapping.stageOf]). */
     fun onMilestone(milestone: WirelessStartupTimeline.Phase): List<AdapterEvent> {
         if (finished || projecting || transport != Transport.WIRELESS) return emptyList()
-        return listOfNotNull(CarPlayEventMapping.stageOf(milestone)?.let(::progress))
+        val stage = CarPlayEventMapping.stageOf(milestone) ?: return emptyList()
+        return listOfNotNull(accessoryChanged(null), progress(stage))
     }
 
     /** Wired: CarPlay StartSession was sent, so the iPhone answered the link, identification and MFi. */
     fun onWiredStartSession(): List<AdapterEvent> {
         if (finished || projecting || transport != Transport.USB) return emptyList()
-        return listOfNotNull(progress(ProgressStage.STARTING_PROJECTION))
+        return listOfNotNull(accessoryChanged(null), progress(ProgressStage.STARTING_PROJECTION))
     }
 
     fun onStatus(status: CarPlayStatus?): List<AdapterEvent> {
         if (finished) return emptyList()
-        waitingForMfi = when (status) {
-            CarPlayStatus.DiscoveringMfi, CarPlayStatus.WaitingForMfi, CarPlayStatus.RequestingMfiPermission -> true
-            else -> false
-        }
         // The board's own chip is silent: not the iPhone's fault, and DiPlay would look for it for ever.
         if (boardChip && status == CarPlayStatus.WaitingForMfi) {
             return finish(failed(CarPlayFailure(FailureReason.MFI_CHIP, hard = true,
@@ -302,7 +298,14 @@ class CarPlaySessionTracker(
                 lastStage = status
                 // The iPhone answered the dial: earlier misses were not "unreachable".
                 if (status == CarPlayStatus.RunningWireless) dialFailures = 0
-                if (projecting) emptyList() else listOfNotNull(CarPlayEventMapping.stageOf(status, transport)?.let(::progress))
+                if (projecting) return emptyList()
+                val next = CarPlayEventMapping.stageOf(status, transport)?.let(::progress)
+                val wait = if (lastProgress == ProgressStage.WAITING_FOR_PHONE) when (status) {
+                    CarPlayStatus.DiscoveringMfi, CarPlayStatus.WaitingForMfi -> CarPlayAccessoryWait.Detection
+                    CarPlayStatus.RequestingMfiPermission -> CarPlayAccessoryWait.Permission
+                    else -> null
+                } else null
+                listOfNotNull(accessoryChanged(wait), next)
             }
         }
     }
@@ -310,7 +313,10 @@ class CarPlaySessionTracker(
     fun onHostState(state: HostState): List<AdapterEvent> {
         if (finished) return emptyList()
         return when (state) {
-            is HostState.Retrying -> onRetrying(state)
+            is HostState.Retrying -> {
+                val events = onRetrying(state)
+                if (finished) events else listOfNotNull(accessoryChanged(null)) + events
+            }
             is HostState.RetriesStopped -> {
                 // F1: only now is FIRST_TCP_TIMEOUT a failure (DiPlay's own budget is spent).
                 val failure = CarPlayEventMapping.classify(state.failure, lastStage, transport, externalBluetooth, boardChip)
@@ -332,7 +338,7 @@ class CarPlaySessionTracker(
                 unboundedRetries = 0
                 dialFailures = 0
                 lastProgress = null
-                listOf(AdapterEvent.Connected)
+                listOfNotNull(accessoryChanged(null), AdapterEvent.Connected)
             }
             // The host closed without CarLink asking: the notification's Disconnect or a removed
             // task, both the driver's doing (DiPlaySessionService).
@@ -355,7 +361,6 @@ class CarPlaySessionTracker(
     fun phoneLeft(): List<AdapterEvent> = if (finished) emptyList() else finish(AdapterEvent.Ended(byUser = false))
 
     private fun onRetrying(state: HostState.Retrying): List<AdapterEvent> {
-        waitingForMfi = false
         projecting = false
         lastProgress = null
         val failure = CarPlayEventMapping.classify(state.failure, lastStage, transport, externalBluetooth, boardChip)
@@ -381,6 +386,12 @@ class CarPlaySessionTracker(
         // auto-reconnect beyond its own loop); anything else is a failure.
         val phoneGone = everConnected && failure.reason in setOf(FailureReason.BLUETOOTH, FailureReason.USB, FailureReason.LINK_TOO_WEAK)
         return finish(if (phoneGone) AdapterEvent.Ended(byUser = false) else failed(failure))
+    }
+
+    private fun accessoryChanged(wait: CarPlayAccessoryWait?): AdapterEvent? {
+        if (accessoryWait == wait) return null
+        accessoryWait = wait
+        return AdapterEvent.CarPlayAccessoryChanged(wait)
     }
 
     private fun progress(stage: ProgressStage): AdapterEvent? {

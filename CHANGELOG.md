@@ -17,7 +17,7 @@ is what the in-app update popup shows.
 
 ## [Unreleased]
 
-- **CarPlay on Shiro:** a timeout while finding the MFi accessory or waiting for its USB permission now points to CarPlay setup. Once the accessory is ready, the usual iPhone and cable checks still apply.
+- **CarPlay on Shiro** gives Android up to two minutes to approve USB access to the MFi accessory. The iPhone gets its full connection window once the accessory is ready. An accessory timeout points to CarPlay setup.
 - **Stable or Beta:** choose in Settings › About which versions you get. Beta offers new versions earlier. It replaces "Get test versions".
 - **Update checks:** a check without internet no longer counts. CarLink tries again after 5 minutes instead of 6 hours, also while it stays open.
 - **CarPlay with the device's own MFi chip,** for some AI boxes and stereos: Settings › Connection › Show advanced › Use this device's MFi chip. Off by default, and shown only where CarLink may open the device's I2C buses. If the chip stops answering, CarLink signs with its own files where it has them (#39). By @burakCokyildirim.

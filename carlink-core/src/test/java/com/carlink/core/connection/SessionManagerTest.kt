@@ -2247,13 +2247,80 @@ class SessionManagerTest {
         assertEquals(FailureReason.AUTHENTICATION, (m.state.value as SessionState.Failed).reason)
     }
 
-    @Test fun aPendingModulePermissionKeepsTheWholeWiredWindow() {
+    @Test fun repeatedPermissionRequestsDoNotExtendTheControllerWindow() {
         val m = wiredManager()
         carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
-        advance(59_999)
+        advance(120_000)
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        advance(4_999)
         assertEquals(null, active(m).notice)
-        advance(2)
+        advance(1)
+        val failure = m.state.value as SessionState.Failed
+        assertEquals(FailureReason.AUTHENTICATION, failure.reason)
+        assertTrue(failure.detail!!.contains("Android USB access"))
+    }
+
+    @Test fun permissionDenialEndsTheWaitImmediately() {
+        val m = wiredManager()
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        carPlayHooks.host(HostState.PermissionsDenied(listOf("USB"))); idle()
+        val failure = m.state.value as SessionState.Failed
+        assertEquals(FailureReason.BLOCKED, failure.reason)
+        advance(125_000)
+        assertEquals(failure, m.state.value)
+    }
+
+    @Test fun anUnavailableAuthenticatorEndsTheWaitImmediately() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        carPlayHooks.host(HostState.AuthenticationUnavailable); idle()
         assertEquals(FailureReason.AUTHENTICATION, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun accessorySetupClearsAnEarlyPhoneHint() {
+        val m = wirelessCarPlayManager()
+        advance(10_001)
+        assertEquals(Notice.Kind.PHONE_NOT_ANSWERING, active(m).notice?.kind)
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        assertEquals(null, active(m).notice)
+        assertEquals(ProgressStage.WAITING_FOR_PHONE, (active(m).phase as SessionState.Phase.Progress).stage)
+    }
+
+    @Test fun wiredApprovalAfterTheNormalPhoneTimeoutCanStillConnect() {
+        val m = wiredManager()
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        advance(61_000)
+        assertEquals(null, active(m).notice)
+        carPlayHooks.status(CarPlayStatus.MfiReady); idle()
+        advance(5_000)
+        carPlayHooks.host(HostState.FirstFrame); idle()
+        assertEquals(SessionState.Phase.Connected, active(m).phase)
+    }
+
+    @Test fun wirelessApprovalLeavesAFullPhoneWindow() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.DiscoveringMfi); idle()
+        advance(9_000)
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        advance(119_000)
+        assertEquals(null, active(m).notice)
+        carPlayHooks.status(CarPlayStatus.MfiReady); idle()
+        advance(29_999)
+        assertTrue(m.state.value is SessionState.Active)
+        advance(1_001)
+        assertEquals(FailureReason.PHONE_DID_NOT_ANSWER, (m.state.value as SessionState.Failed).reason)
+    }
+
+    @Test fun wirelessApprovalAfterTheNormalPhoneTimeoutCanStillConnect() {
+        val m = wirelessCarPlayManager()
+        carPlayHooks.status(CarPlayStatus.RequestingMfiPermission); idle()
+        advance(31_000)
+        assertEquals(null, active(m).notice)
+        carPlayHooks.status(CarPlayStatus.MfiReady); idle()
+        advance(5_000)
+        carPlayHooks.host(HostState.FirstFrame); idle()
+        advance(125_000)
+        assertEquals(SessionState.Phase.Connected, active(m).phase)
     }
 
     @Test fun aStuckMfiDiscoveryDoesNotBlameBluetooth() {
@@ -2269,7 +2336,9 @@ class SessionManagerTest {
         advance(5_000)
         carPlayHooks.status(CarPlayStatus.MfiReady)
         carPlayHooks.status(CarPlayStatus.WaitingForIphone); idle()
-        advance(55_001)
+        advance(59_999)
+        assertTrue(m.state.value is SessionState.Active)
+        advance(2)
         assertEquals(FailureReason.USB, (m.state.value as SessionState.Failed).reason)
     }
 
@@ -2279,7 +2348,9 @@ class SessionManagerTest {
         advance(5_000)
         carPlayHooks.status(CarPlayStatus.MfiReady)
         carPlayHooks.status(CarPlayStatus.ConnectingBluetooth); idle()
-        advance(25_001)
+        advance(29_999)
+        assertTrue(m.state.value is SessionState.Active)
+        advance(2)
         assertEquals(FailureReason.PHONE_DID_NOT_ANSWER, (m.state.value as SessionState.Failed).reason)
     }
 

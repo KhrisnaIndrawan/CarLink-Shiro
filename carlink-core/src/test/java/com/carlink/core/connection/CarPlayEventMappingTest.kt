@@ -85,7 +85,8 @@ class CarPlayEventMappingTest {
     @Test fun aSilentMfiChipEndsTheSessionAndIsNamed() {
         val tracker = CarPlaySessionTracker(Transport.WIRELESS, boardChip = true)
         tracker.started()
-        assertEquals(emptyList<AdapterEvent>(), tracker.onStatus(CarPlayStatus.DiscoveringMfi))
+        assertEquals(listOf(AdapterEvent.CarPlayAccessoryChanged(CarPlayAccessoryWait.Detection)),
+            tracker.onStatus(CarPlayStatus.DiscoveringMfi))
         val failed = tracker.onStatus(CarPlayStatus.WaitingForMfi).single() as AdapterEvent.Failed
         assertEquals(FailureReason.MFI_CHIP, failed.reason)
         assertEquals(com.carlink.core.core.LinkProblem.MFI_CHIP_SILENT, failed.reason.toLinkProblem())
