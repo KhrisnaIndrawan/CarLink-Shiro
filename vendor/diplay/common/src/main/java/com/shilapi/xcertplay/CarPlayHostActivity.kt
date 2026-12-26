@@ -1315,7 +1315,8 @@ open class CarPlayHostActivity : ComponentActivity() {
             openPicturePanel()
         }
         val languagePreference = AppLocale.preference(this)
-        if (Build.VERSION.SDK_INT < 33 && languagePreference != languagePreferenceAtCreate) {
+        // CarLink: a host's language change waits for the next CarPlay screen; recreating this one would interrupt CarPlay.
+        if (Build.VERSION.SDK_INT < 33 && AppLocale.hostLanguage == null && languagePreference != languagePreferenceAtCreate) {
             languagePreferenceAtCreate = languagePreference
             recreate()
             return
@@ -6425,7 +6426,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         val generation = restartGeneration
         val delayMillis = if (startupDelay != null) {
             startupDelay
-        } else if (reason.contains("AirPlay iAP tunnel", ignoreCase = true)) {
+        } else if (englishReason.contains("AirPlay iAP tunnel", ignoreCase = true)) { // CarLink: not the translated reason
             IAP_TUNNEL_RECONNECT_DELAY_MILLIS
         } else if (isBluetoothDialFailure(englishReason) && reconnectAttempts < BLUETOOTH_QUICK_RETRIES) {
             // CarLink: the iPhone not answering the RFCOMM dial ("read failed, socket might
@@ -6436,7 +6437,8 @@ open class CarPlayHostActivity : ComponentActivity() {
             (RECONNECT_DELAY_MILLIS * (1L shl reconnectAttempts.coerceAtMost(4))).coerceAtMost(30_000L)
         }
         reconnectAttempts += 1
-        appendLog("$reason; retrying in ${delayMillis}ms generation=$generation startupFailure=$startupFailure startupRetries=${startupRetryBudget.retries}")
+        // CarLink: englishReason in the log, here and below
+        appendLog("$englishReason; retrying in ${delayMillis}ms generation=$generation startupFailure=$startupFailure startupRetries=${startupRetryBudget.retries}")
         CarPlayHostIntegration.publishHostState(CarPlayHostIntegration.HostState.Retrying( // CarLink
             attempt = if (startupDelay != null) startupRetryBudget.retries else reconnectAttempts,
             maxAttempts = if (startupDelay != null) WirelessStartupPolicy.MAX_STARTUP_RETRIES else null,
@@ -6459,10 +6461,10 @@ open class CarPlayHostActivity : ComponentActivity() {
             // failed while the iPhone was already switching, and the switch then completed (#873).
             // Leave it alone only if it is still running; a loss after its recovery still restarts.
             if (controlRunningCount != controlRunsAtFailure && !lossSinceControlRunning) {
-                appendLog("Not reconnecting after $reason: the same attempt is running again")
+                appendLog("Not reconnecting after $englishReason: the same attempt is running again")
                 return@Runnable
             }
-            restartCarPlay("Reconnecting after $reason")
+            restartCarPlay("Reconnecting after $reason", "Reconnecting after $englishReason") // CarLink: the log stays English
         }
         pendingReconnect = retry
         reconnectWaitsForBluetooth = englishReason.contains(BluetoothRadioCheck.RADIO_OFF_MARK, true)
@@ -6519,7 +6521,10 @@ open class CarPlayHostActivity : ComponentActivity() {
     }
 
     /** Full-stack fallback when an AirPlay-only reconnect is unavailable. */
-    private fun restartCarPlay(reason: String) {
+    private fun restartCarPlay(reason: String) = restartCarPlay(reason, reason)
+
+    // CarLink: englishReason for the log
+    private fun restartCarPlay(reason: String, englishReason: String) {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress) return
         val size = activeDisplaySize ?: return
@@ -6534,11 +6539,11 @@ open class CarPlayHostActivity : ComponentActivity() {
         reconnectScheduled = false
         reconnectWaitsForBluetooth = false
         startupRetryButton?.visibility = View.GONE
-        appendLog(reason)
+        appendLog(englishReason)
         activeScreenStreamTypes.clear()
         ClusterActivityOutput.setStreamActive(false)
-        setConnectionStage(reason)
-        Log.i(TAG, "$reason; rebuilding stack at ${size.width}x${size.height}")
+        setConnectionStage(reason, englishReason)
+        Log.i(TAG, "$englishReason; rebuilding stack at ${size.width}x${size.height}")
         val generation = ++restartGeneration
         handshakeResetInProgress = true
         callPopupSessionReady = false

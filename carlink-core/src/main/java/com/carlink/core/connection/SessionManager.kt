@@ -995,6 +995,8 @@ class SessionManager(
         val current = (_state.value as? SessionState.Active)?.request
         if (current != null && !current.selfMode && current.engine == engine && current.transport == transport &&
             current.phoneAddress.equals(address, ignoreCase = true)) {
+            // Home says the phone isn't answering: the tap asks for a new try, as "Try again" does.
+            if (attempt?.phoneSilent == true) return retry()
             return note("$engine already running for this phone; not restarting")
         }
         start(SessionRequest(engine, transport, address, labelled(address, phoneName)))
@@ -1733,6 +1735,10 @@ class SessionManager(
         val inStage = now - a.stageSince
         if (!a.hinted && inStage >= hintAfter(a, deadline)) {
             a.hinted = true
+            // A phone that is clearly the other kind never answers: the fix now, not after two more rounds
+            // (tablet 2026-12-24 #s15: an iPhone set to Android Auto showed "Try again" for 30 s).
+            // One that answered before gets the usual rounds: it does speak this engine's language.
+            if (a.stage == ProgressStage.WAITING_FOR_PHONE && !phoneAnswered && endedAsWrongType(a, FailureReason.PHONE_DID_NOT_ANSWER)) return
             hint(a, inStage)
         }
         unansweredTry()?.deadlineAt?.let { end ->
@@ -2067,7 +2073,8 @@ class SessionManager(
         // Give the phone its known network back on the first recovery. A repeated failure
         // gets a fresh group, after the old engine has completely stopped.
         stopEngine(a.plan.engine, keepWirelessNetwork = wirelessRecoveryCount == 1 && a.plan.engine == Engine.ANDROID_AUTO &&
-            a.plan.path == WirelessPath.WIFI_DIRECT && reason != FailureReason.WIFI_SETUP_FAILED && reason != FailureReason.ENGINE_STOPPED)
+            a.plan.path == WirelessPath.WIFI_DIRECT && reason != FailureReason.WIFI_SETUP_FAILED &&
+            reason != FailureReason.WIFI_DIRECT_TAKEN && reason != FailureReason.ENGINE_STOPPED)
         val phase = SessionState.Phase.Retrying(wirelessRecoveryCount, reason,
             ProgressStage.WAITING_FOR_PHONE, detail ?: reason.retryText(a.plan.engine))
         _state.value = current.copy(phase = phase, notice = null)
@@ -2254,7 +2261,7 @@ class SessionManager(
         private val RECOVERABLE_WIRELESS_FAILURES = setOf(
             FailureReason.LINK_TOO_WEAK, FailureReason.PHONE_DID_NOT_ANSWER,
             FailureReason.PHONE_REFUSED_WIFI, FailureReason.PHONE_NEVER_REACHED_CAR,
-            FailureReason.BLUETOOTH, FailureReason.WIFI_SETUP_FAILED, FailureReason.ENGINE_STOPPED,
+            FailureReason.BLUETOOTH, FailureReason.WIFI_SETUP_FAILED, FailureReason.WIFI_DIRECT_TAKEN, FailureReason.ENGINE_STOPPED,
         )
 
         /** The phone did not answer over Bluetooth: what a phone of the other kind looks like, too. */
@@ -2303,6 +2310,7 @@ fun FailureReason.retryText(engine: Engine): String {
         FailureReason.LINK_TOO_WEAK -> "the connection dropped"
         FailureReason.PICTURE_DECODER -> "this screen's video decoder could not show the picture"
         FailureReason.WIFI_SETUP_FAILED -> "the car's Wi-Fi link could not be set up"
+        FailureReason.WIFI_DIRECT_TAKEN -> "another Wi-Fi Direct connection is still open here"
         FailureReason.BLUETOOTH -> "the $phone did not answer over Bluetooth"
         FailureReason.WRONG_PHONE_TYPE -> "it looks like ${if (engine == Engine.CARPLAY) "an Android phone" else "an iPhone"}"
         FailureReason.EXTERNAL_BLUETOOTH -> "this stereo's Bluetooth cannot be used for wireless"
@@ -2311,6 +2319,7 @@ fun FailureReason.retryText(engine: Engine): String {
         FailureReason.USB -> "the USB link restarted"
         FailureReason.BLOCKED -> "a permission or switch is missing"
         FailureReason.AUTHENTICATION -> "authentication failed"
+        FailureReason.MFI_CHIP -> "this device's MFi chip does not answer"
         FailureReason.HEAD_UNIT_SERVER_OFF -> "Android Auto's head unit server is not running"
         FailureReason.HEAD_UNIT_SERVER_STUCK -> "Android Auto's head unit server is stuck"
         FailureReason.ENGINE_STOPPED, FailureReason.ENGINE -> "the engine restarted"

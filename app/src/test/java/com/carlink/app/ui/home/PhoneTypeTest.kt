@@ -89,6 +89,33 @@ class PhoneTypeTest {
         assertEquals(listOf("S25 Ultra is ANDROID"), calls)
     }
 
+    @Test fun aTypeThePhoneContradictsIsQuestionedOnce() {
+        val iphone = PairedPhone("AA:12", "iPhone 12 mini", PhoneKind.IPHONE, connected = false, looksLike = PhoneKind.IPHONE)
+        show { PhonesSheet(HomeFakes.ui(phones = listOf(iphone)), actions, onDismiss = { calls += "closed" }) }
+        fun pickAndroid() {
+            rule.onNodeWithContentDescription("Change phone type of iPhone 12 mini").performClick()
+            rule.onNodeWithText("Android phone").performClick()
+        }
+        pickAndroid()
+        assertEquals("nothing is saved yet", emptyList<String>(), calls)
+        rule.onNodeWithText("This looks like an iPhone").assertExists()
+        rule.onNodeWithText("Use CarPlay").performClick()
+        pickAndroid()
+        rule.onNodeWithText("Use Android Auto anyway").performClick()
+        assertEquals(listOf("iPhone 12 mini is IPHONE", "iPhone 12 mini is ANDROID"), calls)
+    }
+
+    @Test fun thePhonesListSaysConnectedOnlyWhenItIs() {
+        val link = androidx.compose.runtime.mutableStateOf(LinkState(LinkStage.CONNECTING, Engine.CARPLAY, Transport.WIRELESS, s25.name, 1, 4, phoneAddress = s25.address))
+        show { PhonesSheet(HomeFakes.ui(link = link.value, phones = listOf(s25)), actions, onDismiss = {}) }
+        rule.onNodeWithText("Connecting", substring = true).assertExists()
+        rule.onNodeWithText("Connected", substring = true).assertDoesNotExist()
+        link.value = link.value.copy(notice = LinkNotice(LinkNoticeKind.NOT_ANSWERING))
+        rule.onNodeWithText("No answer", substring = true).assertExists()
+        link.value = link.value.copy(stage = LinkStage.CONNECTED, notice = null)
+        rule.onNodeWithText("Connected", substring = true).assertExists()
+    }
+
     /** The Phones sheet closes and Home asks: one question, and a tap on Switch is the last one. */
     @Test fun anotherPhoneFromThePhonesSheetIsAskedAboutOnce() {
         val live = LinkState(LinkStage.CONNECTED, Engine.CARPLAY, Transport.WIRELESS, HomeFakes.iphone.name, phoneAddress = HomeFakes.iphone.address)
@@ -166,6 +193,7 @@ class PhoneTypeTest {
     /** Failures only one engine can have; every other one can happen to both. */
     private val onlyFor = mapOf(
         LinkProblem.CARPLAY_AUTH_MISSING to Engine.CARPLAY, LinkProblem.CARPLAY_AUTH_FAILED to Engine.CARPLAY,
+        LinkProblem.MFI_CHIP_SILENT to Engine.CARPLAY,
         LinkProblem.NO_IPHONE_SELECTED to Engine.CARPLAY, LinkProblem.VPN_CONSENT to Engine.CARPLAY,
         LinkProblem.HEAD_UNIT_SERVER_OFF to Engine.ANDROID_AUTO, LinkProblem.HEAD_UNIT_SERVER_STUCK to Engine.ANDROID_AUTO,
     )

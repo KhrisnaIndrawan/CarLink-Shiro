@@ -111,9 +111,9 @@ The hooks CarLink sets (where):
 
 | Engine | Hook | Set in |
 |---|---|---|
-| DiAuto `HostIntegration` | `homeActivity`, `appName`, `serviceChannelName`, `mediaSessionTag`, `toastHandler`, `openCarScreen` (car tile → Settings) | `CarLinkApplication.brandEngines` |
+| DiAuto `HostIntegration` | `homeActivity`, `appName`, `serviceChannelName` and `exitMenuHomeLabel` (`nameEngineTexts`, again when the language changes), `mediaSessionTag`, `toastHandler`, `openCarScreen` (car tile → Settings) | `CarLinkApplication.brandEngines` |
 | | `stickyService`, `restartOnTaskRemoved`, `claimHiddenBottomStrip`, `hostOwnsUsbSwitch`, `onEngineEvent`, `usbOnlySession`, `automaticDensityDpi`, `keepWifiDirectGroupOnStop`, `turningHighResStream` | `connection/aa/AaEngineHooks` (and `AaCommandHandler` per session) |
-| | `chromeStyler`, `exitMenuHomeLabel` | `engine/EngineChrome` |
+| | `chromeStyler` | `engine/EngineChrome` |
 | | `microphonePcm` (microphone level), `playbackPcm` (level boosts, soft clip), `onPhonePlaying` (resume music) | `connection/aa/AaEngineHooks` |
 | | `trackStream` (directions on the music stream while the mode stays IN_CALL after a hands-free call and can be neither reset nor taken over, #128; only with "Separate audio streams") | `connection/aa/CallModeGuard` (installed by `AaEngineHooks`) |
 | | `onLearnMediaButton` (wheel Learn during Android Auto, #81) | `settings/WheelMediaLearning` (installed by `AaEngineHooks`) |
@@ -186,7 +186,8 @@ with the pinned key, never during a session, and installs only after the SHA-256
 and signer checks pass. A release carries the universal `CarLink-X.Y.Z.apk` (the only asset
 1.0.x copies know; never drop it) plus `CarLink-X.Y.Z-<abi>.apk` for arm64-v8a, armeabi-v7a and
 x86, all with one versionCode; the updater takes the primary ABI's APK (`SUPPORTED_ABIS[0]`) when
-it has its own `.sha256`, else the universal one. Do not publish or tag unless the user asks.
+it has a checksum (GitHub's `digest` or a `.sha256`), else the universal one. Only the universal
+APK's `.sha256` is uploaded (copies up to 1.1.0 need it); test builds get none. Do not publish or tag unless the user asks.
 
 `SmoothVideoHostLifecycleTest` (DiPlay) is a known flaky timing test: rerun when it is the only
 failure. Environment facts: the Gradle daemon needs JDK 25 (registered in
@@ -271,7 +272,12 @@ verify.
 - Visual direction: the "Instrument" dashboard language (`design/HOME_V2_RATIONALE.md`,
   `design/RESEARCH_HOME_V2.md`): full-bleed dark canvas, bold type, one hero status, translucent
   cards faked without real-time blur (head-unit GPUs are weak).
-- English only. No hard-coded strings in code; prefix new strings `carlink_`.
+- English is the source; translations come per language with a checker (`docs/TRANSLATING.md`). No
+  hard-coded strings in code (`HardCodedTextTest`); prefix new strings `carlink_`. Write whole
+  sentences with numbered values (`%1$s`), `plurals` for counts, and a comment where a translator
+  needs to know what a word or value is. Text for developers (logs, summary, issue reports) stays
+  English: read it with `AppLanguage.english(context)`. Leave room: `LongTextsTest` renders the main
+  screens with texts about 30 % longer.
 - Two size profiles from `UiProfile`: CAR (76dp targets, 24sp minimum text) and HANDHELD
   (Material 3 sizes). Layouts adapt to window size classes: phone portrait/landscape, tablet,
   head unit, BYD split screen. The user's tablet (≈1458×911 dp) is a primary target.

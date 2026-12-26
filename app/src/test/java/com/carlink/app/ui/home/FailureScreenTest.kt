@@ -31,6 +31,7 @@ import com.carlink.app.ui.NetworkPreview
 import com.carlink.app.ui.theme.CarLinkTheme
 import com.carlink.app.ui.theme.ThemeMode
 import com.carlink.app.ui.theme.UiProfile
+import com.carlink.app.update.ReleaseRepo
 import com.carlink.core.core.LinkProblem
 import com.carlink.core.core.LinkStage
 import com.carlink.core.settings.ConnectionMethod
@@ -200,7 +201,8 @@ class FailureScreenTest {
     @Test @Config(qualifiers = "w1350dp-h810dp-land-mdpi") fun aStereoWithoutABrowserShowsOnlyTheCode() {
         show { HomeContent(ui(LinkProblem.ENGINE), actions) }
         rule.onNodeWithText("Report this problem").performClick()
-        rule.onNodeWithText("Share log").assertExists()
+        val share = rule.onNodeWithText("Share log")
+        if (ReleaseRepo.current == ReleaseRepo.SHIRO) share.assertDoesNotExist() else share.assertExists()
         val code = rule.onNode(hasContentDescription("QR code that opens the problem report on GitHub")).getUnclippedBoundsInRoot()
         assertTrue("large enough to scan: ${code.height}", code.height.value >= 400)
         rule.onNodeWithText("Open GitHub here").assertDoesNotExist()

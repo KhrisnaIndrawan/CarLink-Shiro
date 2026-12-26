@@ -48,6 +48,7 @@ import com.carlink.app.ui.NetworkPreview
 import com.carlink.app.ui.Route
 import com.carlink.app.ui.components.engineName
 import com.carlink.app.ui.components.isolate
+import com.carlink.app.ui.components.phoneTitle
 import com.carlink.app.ui.premium.GlassButton
 import com.carlink.app.ui.premium.IonButton
 import com.carlink.app.ui.theme.CarLinkTokens
@@ -223,6 +224,8 @@ internal interface HomeActions {
     fun connectDirectOnce() = openHome()
     /** After that failed: the saved connection type again. */
     fun retryUsualWay() = openHome()
+    /** Closes the Wi-Fi Direct connection something else left open on this screen, then connects. */
+    fun freeWifiDirect() = openHome()
     /** "Keep using it": Wi-Fi Direct becomes the connection type. */
     fun keepWifiDirect() = openHome()
     /** The connection type together with the Wi-Fi it needs; then the usual phone connects. */
@@ -321,6 +324,7 @@ fun HomeScreen(vm: CarLinkViewModel, navigate: (Route) -> Unit,
             override fun dismissOverlayAsk() = vm.dismissOverlayAsk()
             override fun connectDirectOnce() = vm.connectDirectOnce()
             override fun retryUsualWay() = vm.retryUsualWay()
+            override fun freeWifiDirect() = vm.freeWifiDirect()
             override fun keepWifiDirect() = vm.keepWifiDirect()
             override fun useWifi(method: ConnectionMethod, ssid: String, password: String, replaces: String?) = vm.useWifi(method, ssid, password, replaces)
             override fun useLightPicture() = vm.useLightPicture()
@@ -457,7 +461,7 @@ private fun ChoosePhoneDialog(phones: List<com.carlink.core.connection.PhoneOpti
                 Text(stringResource(R.string.carlink_choose_phone_body), style = MaterialTheme.typography.bodyLarge)
                 phones.forEach { phone ->
                     val engine = phone.kind.engine
-                    val label = (phone.name ?: phone.address) + (engine?.let { " · " + engineName(it) } ?: "")
+                    val label = (phone.name?.let { phoneTitle(it) } ?: phone.address) + (engine?.let { " · " + engineName(it) } ?: "")
                     IonButton(label, { onPick(phone) },
                         icon = if (phone.kind == PhoneKind.IPHONE) R.drawable.carlink_ic_phone_iphone else R.drawable.carlink_ic_phone_android)
                 }
@@ -511,7 +515,7 @@ internal fun SwitchPhoneDialog(phoneName: String, running: Engine?, how: String?
     com.carlink.app.ui.flow.FlowMaterial {
     AlertDialog(
         onDismissRequest = onKeep,
-        title = { Text(stringResource(R.string.carlink_home_switch_title, isolate(phoneName))) },
+        title = { Text(stringResource(R.string.carlink_home_switch_title, isolate(phoneTitle(phoneName)))) },
         text = {
             Text(listOfNotNull(how, stringResource(R.string.carlink_home_switch_body, running?.let { engineName(it) } ?: "")).joinToString("\n"),
                 style = MaterialTheme.typography.bodyLarge)
@@ -648,7 +652,7 @@ internal fun heroCopy(mode: HomeMode, ui: HomeUi): Pair<String, String> {
     val link = ui.home.link
     val engine = link.engine?.let { engineName(it) } ?: ""
     val phone = ui.home.usualPhone
-    val phoneName = isolate(link.phoneName ?: phone?.name ?: stringResource(
+    val phoneName = isolate((link.phoneName ?: phone?.name)?.let { phoneTitle(it) } ?: stringResource(
         if (link.engine == Engine.ANDROID_AUTO) R.string.carlink_home_kind_android else R.string.carlink_home_kind_iphone))
     return when (mode) {
         HomeMode.PERMISSION -> stringResource(R.string.carlink_home_permission_title) to stringResource(R.string.carlink_home_permission_body)
@@ -729,7 +733,9 @@ internal fun failureCopyRes(problem: LinkProblem?, engine: Engine? = null, andro
     LinkProblem.PHONE_NEVER_REACHED_CAR -> R.string.carlink_home_error_unreached_title to R.string.carlink_home_error_unreached_body
     LinkProblem.PHONE_DID_NOT_JOIN -> R.string.carlink_home_error_not_joined_title to R.string.carlink_home_error_not_joined_body
     LinkProblem.CAR_WIFI_SETUP_FAILED -> R.string.carlink_home_error_car_wifi_title to R.string.carlink_home_error_car_wifi_body
+    LinkProblem.WIFI_DIRECT_TAKEN -> R.string.carlink_home_error_direct_taken_title to R.string.carlink_home_error_direct_taken_body
     LinkProblem.CARPLAY_AUTH_FAILED -> R.string.carlink_home_error_auth_failed_title to R.string.carlink_home_error_auth_failed_body
+    LinkProblem.MFI_CHIP_SILENT -> R.string.carlink_home_error_mfi_chip_title to R.string.carlink_home_error_mfi_chip_body
     LinkProblem.LINK_TOO_WEAK -> R.string.carlink_home_error_weak_title to R.string.carlink_home_error_weak_body
     LinkProblem.PICTURE_DECODER -> R.string.carlink_home_error_decoder_title to R.string.carlink_home_error_decoder_body
     LinkProblem.PHONE_DID_NOT_ANSWER -> R.string.carlink_home_error_no_answer_title to R.string.carlink_home_error_no_answer_body
@@ -780,7 +786,7 @@ internal fun failureCopy(link: LinkState, network: com.carlink.app.ui.NetworkPre
         else -> main?.let { bodyFor(it, link.problem) } ?: copyBody
     }
     // Only the pairing-lost title takes an argument (the phone); the others ignore it.
-    val phone = link.phoneName ?: stringResource(R.string.carlink_home_error_pairing_lost_phone)
+    val phone = link.phoneName?.let { phoneTitle(it) } ?: stringResource(R.string.carlink_home_error_pairing_lost_phone)
     val shownTitle = if (link.problem == LinkProblem.PHONE_DID_NOT_ANSWER && link.engine == Engine.CARPLAY) R.string.carlink_home_error_no_answer_title_iphone else title
     return stringResource(shownTitle, phone) to stringResource(body, link.engine?.let { engineName(it) } ?: stringResource(R.string.app_name))
 }
@@ -868,8 +874,10 @@ internal fun WifiPasswordDialog(hotspot: Boolean, knownSsid: String?, onSave: (s
     var editName by rememberSaveable { mutableStateOf(knownSsid == null) }
     val showError = password.isNotEmpty() && password.length !in 8..63
     // On a low screen the keyboard leaves room for the field and the buttons only: the words go while one types.
-    var typing by remember { mutableStateOf(false) }
-    val fieldOnly = typingHidesWords(typing, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp)
+    // isFocused, not hasFocus: a knob on a button (Show sits inside the password field) is not typing.
+    var typingName by remember { mutableStateOf(false) }
+    var typingPassword by remember { mutableStateOf(false) }
+    val fieldOnly = typingHidesWords(typingName || typingPassword, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp)
     @Suppress("DEPRECATION") // shortcut: SecureTextField needs a TextFieldState, these fields are String-based; migrate when they move to TextFieldState.
     val mask = if (reveal) VisualTransformation.None else PasswordVisualTransformation()
     AlertDialog(
@@ -883,13 +891,14 @@ internal fun WifiPasswordDialog(hotspot: Boolean, knownSsid: String?, onSave: (s
         }),
         text = {
             // Scrolls: the keyboard takes half of a 7-inch screen.
-            Column(Modifier.onFocusChanged { typing = it.hasFocus }.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(CarLinkTokens.dimens.targetGap)) {
                 if (!fieldOnly) Text(stringResource(R.string.carlink_home_wifi_dialog_body), color = scheme.onSurfaceVariant)
                 if (editName) {
                     OutlinedTextField(value = ssid, onValueChange = { ssid = it }, singleLine = true,
                         label = { Text(stringResource(R.string.carlink_settings_wifi_name)) },
-                        shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth())
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.onFocusChanged { typingName = it.isFocused }.fillMaxWidth())
                 }
                 OutlinedTextField(
                     value = password, onValueChange = { password = it }, singleLine = true,
@@ -908,7 +917,7 @@ internal fun WifiPasswordDialog(hotspot: Boolean, knownSsid: String?, onSave: (s
                         }
                     },
                     shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.onFocusChanged { typingPassword = it.isFocused }.fillMaxWidth(),
                 )
                 if (!editName) GlassButton(stringResource(R.string.carlink_home_wifi_change_name), { editName = true })
             }

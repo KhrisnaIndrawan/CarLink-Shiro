@@ -3,6 +3,9 @@ package com.carlink.app.ui
 import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.os.Looper
+import com.carlink.app.entry.HomeLauncher
+import com.carlink.core.connection.CarLinkConfig
+import com.carlink.core.connection.CarLinkCore
 import com.carlink.core.connection.Connection
 import com.carlink.core.connection.SessionState
 import com.carlink.core.core.PhoneKind
@@ -26,6 +29,7 @@ class CarLinkViewModelPhonesTest {
 
     @Test fun aSessionThatStartsReadsThePhoneListAgain() {
         shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        CarLinkCore.install(app, CarLinkConfig("CarLink", HomeLauncher))
         val adapter = app.getSystemService(BluetoothManager::class.java).adapter
         shadowOf(adapter).setEnabled(true)
         // Otherwise the view model waits for this on another thread and reads the list once it is there.

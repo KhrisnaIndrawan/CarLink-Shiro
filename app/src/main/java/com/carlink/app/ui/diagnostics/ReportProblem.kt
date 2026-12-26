@@ -55,6 +55,7 @@ import com.carlink.app.ui.theme.CarLinkTokens
 import com.carlink.app.update.ReleaseRepo
 import com.carlink.app.update.Updates
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.carlink.core.settings.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,7 +126,8 @@ fun rememberReportProblem(vm: CarLinkViewModel): () -> Unit {
     }
 }
 
-private fun logHeader(context: Context) = context.getString(R.string.carlink_diag_log_report_header, AppInfo.versionName,
+/** The log is for the developers: its header stays English in every language. */
+internal fun logHeader(context: Context) = AppLanguage.english(context).getString(R.string.carlink_diag_log_report_header, AppInfo.versionName,
     AppInfo.versionCode, AppInfo.carPlayEngineVersion, AppInfo.androidAutoEngineVersion, AppInfo.manufacturer, AppInfo.model,
     AppInfo.androidRelease)
 
@@ -250,7 +252,7 @@ private fun ColumnScope.Included(report: GitHubIssueReport.Report) {
     val scheme = MaterialTheme.colorScheme
     val shiro = ReleaseRepo.current == ReleaseRepo.SHIRO
     val tertiary = CarLinkTokens.colors.onSurfaceTertiary
-    Text(stringResource(R.string.carlink_report_included).uppercase(), style = MaterialTheme.typography.labelSmall, color = tertiary)
+    Text(stringResource(R.string.carlink_report_included).uppercase(com.carlink.app.Languages.ofTexts(LocalContext.current)), style = MaterialTheme.typography.labelSmall, color = tertiary)
     Spacer(Modifier.height(8.dp))
     val labels = listOf(
         "title" to R.string.carlink_report_field_title, "version" to R.string.carlink_report_field_version,

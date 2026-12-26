@@ -101,8 +101,11 @@ val galleryConfigs = listOf(
         themes = listOf(ThemeMode.DARK, ThemeMode.LIGHT), entries = lowEndEntries),
     GalleryConfig("headunit-1024x600-large-text", UiProfile.CAR, "w1024dp-h600dp-land-mdpi", entries = phoneTypeEntries, fontScale = 1.3f),
     // The smallest common head unit: 800×480px at 160dpi.
-    GalleryConfig("headunit-800x480", UiProfile.CAR, "w800dp-h480dp-land-mdpi", entries = setOf("home/connecting-notice-usb-dropping",
+    GalleryConfig("headunit-800x480", UiProfile.CAR, "w800dp-h480dp-land-mdpi", entries = setOf("setup/device-car", "setup/allow", "home/connecting-notice-usb-dropping",
         "home/failed-usb-dropped")),
+    // An upright 768×1024px stereo (#97): the setup's Continue must stay in view below the brand list.
+    GalleryConfig("headunit-768x1024", UiProfile.CAR, "w768dp-h1024dp-port-mdpi", entries = setOf("setup/hello", "setup/device-car", "setup/device-tablet",
+        "setup/phone", "setup/allow", "setup/pair-iphone", "setup/connect-failed-direct-taken", "home/failed-direct-taken")),
     // An ultrawide 1920×720px head unit: a 2160×810dp car canvas.
     GalleryConfig("headunit-ultrawide", UiProfile.CAR, "w1920dp-h720dp-land-mdpi", entries = setOf("home/ready-phone",
         "home/connecting-steps", "home/failed-car-hotspot-off", "home/connected-carplay")),
@@ -203,44 +206,6 @@ class ScreenshotGallery {
         }
     }
 
-    /** The activity window plus any windows above it (dialogs, bottom sheets, popups). */
-    private fun captureWindows(base: View): Bitmap {
-        val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        base.draw(canvas)
-        for (view in rootViews()) {
-            if (view === base || !view.isShown || view.width == 0 || view.height == 0) continue
-            // Robolectric neither places a dialog window by its gravity nor dims behind it: do both as a device would.
-            val params = view.layoutParams as? android.view.WindowManager.LayoutParams
-            if (params != null && params.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
-                canvas.drawColor(android.graphics.Color.argb((params.dimAmount * 255).toInt(), 0, 0, 0))
-            }
-            val location = IntArray(2).also(view::getLocationOnScreen)
-            if (params != null && location[0] == 0 && location[1] == 0) {
-                val gravity = params.gravity
-                val horizontal = gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK
-                val vertical = gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK
-                if (horizontal == android.view.Gravity.CENTER_HORIZONTAL || gravity == android.view.Gravity.NO_GRAVITY) location[0] = (base.width - view.width) / 2
-                if (vertical == android.view.Gravity.CENTER_VERTICAL || gravity == android.view.Gravity.NO_GRAVITY) location[1] = (base.height - view.height) / 2
-                if (vertical == android.view.Gravity.BOTTOM) location[1] = base.height - view.height
-            }
-            canvas.save()
-            canvas.translate(location[0].toFloat(), location[1].toFloat())
-            view.draw(canvas)
-            canvas.restore()
-        }
-        return bitmap
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun rootViews(): List<View> = runCatching {
-        val globalClass = Class.forName("android.view.WindowManagerGlobal")
-        val global = globalClass.getMethod("getInstance").invoke(null)
-        val names = globalClass.getMethod("getViewRootNames").invoke(global) as Array<String>
-        val getRootView = globalClass.getMethod("getRootView", String::class.java)
-        names.mapNotNull { getRootView.invoke(global, it) as View? }
-    }.getOrDefault(emptyList())
-
     private val ThemeMode.fileName: String
         get() = when (this) {
             ThemeMode.DARK -> "dark"
@@ -256,3 +221,41 @@ class ScreenshotGallery {
         return checkNotNull(dir) { "Cannot find the repository root from ${System.getProperty("user.dir")}" }
     }
 }
+
+/** The activity window plus any windows above it (dialogs, bottom sheets, popups). */
+internal fun captureWindows(base: View = rootViews().first()): Bitmap {
+    val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    base.draw(canvas)
+    for (view in rootViews()) {
+        if (view === base || !view.isShown || view.width == 0 || view.height == 0) continue
+        // Robolectric neither places a dialog window by its gravity nor dims behind it: do both as a device would.
+        val params = view.layoutParams as? android.view.WindowManager.LayoutParams
+        if (params != null && params.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+            canvas.drawColor(android.graphics.Color.argb((params.dimAmount * 255).toInt(), 0, 0, 0))
+        }
+        val location = IntArray(2).also(view::getLocationOnScreen)
+        if (params != null && location[0] == 0 && location[1] == 0) {
+            val gravity = params.gravity
+            val horizontal = gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK
+            val vertical = gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK
+            if (horizontal == android.view.Gravity.CENTER_HORIZONTAL || gravity == android.view.Gravity.NO_GRAVITY) location[0] = (base.width - view.width) / 2
+            if (vertical == android.view.Gravity.CENTER_VERTICAL || gravity == android.view.Gravity.NO_GRAVITY) location[1] = (base.height - view.height) / 2
+            if (vertical == android.view.Gravity.BOTTOM) location[1] = base.height - view.height
+        }
+        canvas.save()
+        canvas.translate(location[0].toFloat(), location[1].toFloat())
+        view.draw(canvas)
+        canvas.restore()
+    }
+    return bitmap
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun rootViews(): List<View> = runCatching {
+    val globalClass = Class.forName("android.view.WindowManagerGlobal")
+    val global = globalClass.getMethod("getInstance").invoke(null)
+    val names = globalClass.getMethod("getViewRootNames").invoke(global) as Array<String>
+    val getRootView = globalClass.getMethod("getRootView", String::class.java)
+    names.mapNotNull { getRootView.invoke(global, it) as View? }
+}.getOrDefault(emptyList())

@@ -1,5 +1,6 @@
 package com.carlink.app.ui.about
 
+import android.icu.text.RelativeDateTimeFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +59,7 @@ import com.carlink.app.ui.settings.rowPadding
 import com.carlink.app.ui.theme.CarLinkTheme
 import com.carlink.app.ui.theme.CarLinkTokens
 import com.carlink.app.ui.theme.UiProfile
+import com.carlink.app.ui.settings.SegmentedRow
 import com.carlink.app.ui.settings.SwitchRow
 import com.carlink.app.update.UpdateState
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,7 +81,7 @@ internal data class AboutUpdatesUi(
     val lastCheck: Long,
     /** "Now" for the "last checked" text; fixed in the gallery. */
     val now: Long = System.currentTimeMillis(),
-    /** "Get test versions" (GitHub pre-releases). */
+    /** The Beta channel (GitHub pre-releases). */
     val testVersions: Boolean = false,
 )
 
@@ -133,7 +135,11 @@ fun AboutScreen(onBack: () -> Unit, labUnlocked: Boolean = true, onUnlockLab: ()
         object : AboutUpdateActions {
             override fun checkNow() = updater.checkNow()
             override fun setAutoCheck(enabled: Boolean) = updater.setAutoCheck(enabled)
-            override fun setTestVersions(enabled: Boolean) = updater.setTestVersions(enabled)
+            override fun setTestVersions(enabled: Boolean) {
+                if (enabled == updater.testVersions.value) return
+                updater.setTestVersions(enabled)
+                if (enabled) updater.checkNow() // The driver asked for betas: say at once whether there is one.
+            }
         }
     }
     // Leaving About clears its "You're up to date" / "Couldn't reach GitHub" answer.
@@ -363,8 +369,11 @@ private fun UpdatesCard(facts: AboutFacts, updates: AboutUpdatesUi, actions: Abo
             description = stringResource(R.string.carlink_about_auto_updates_body), icon = R.drawable.carlink_ic_schedule,
             enabled = updates.supported)
         GroupDivider()
-        SwitchRow(stringResource(R.string.carlink_about_test_versions), updates.testVersions && updates.supported, actions::setTestVersions,
-            description = stringResource(R.string.carlink_about_test_versions_body), icon = R.drawable.carlink_ic_bug_report,
+        SegmentedRow(stringResource(R.string.carlink_about_channel),
+            listOf(false to stringResource(R.string.carlink_about_channel_stable), true to stringResource(R.string.carlink_about_channel_beta)),
+            selected = updates.testVersions && updates.supported, onSelect = actions::setTestVersions,
+            description = stringResource(
+                if (updates.testVersions && updates.supported) R.string.carlink_about_channel_beta_body else R.string.carlink_about_channel_stable_body),
             enabled = updates.supported)
     }
 }
@@ -373,7 +382,21 @@ private fun UpdatesCard(facts: AboutFacts, updates: AboutUpdatesUi, actions: Abo
 @Composable
 private fun relativeTime(time: Long, now: Long): String =
     if (now - time in 0 until 60_000L) stringResource(R.string.carlink_about_updates_just_now)
-    else android.text.format.DateUtils.getRelativeTimeSpanString(time, now, android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+    else timeAgo(time, now, com.carlink.core.settings.AppLanguage.formatLocale(androidx.compose.ui.platform.LocalContext.current))
+
+/** Android's wording in the default language; its own formatter in [locale] when the driver chose another (before Android 13). */
+internal fun timeAgo(time: Long, now: Long, locale: java.util.Locale): String {
+    val age = now - time
+    val (unit, length) = when {
+        age < android.text.format.DateUtils.HOUR_IN_MILLIS -> RelativeDateTimeFormatter.RelativeUnit.MINUTES to android.text.format.DateUtils.MINUTE_IN_MILLIS
+        age < android.text.format.DateUtils.DAY_IN_MILLIS -> RelativeDateTimeFormatter.RelativeUnit.HOURS to android.text.format.DateUtils.HOUR_IN_MILLIS
+        else -> RelativeDateTimeFormatter.RelativeUnit.DAYS to android.text.format.DateUtils.DAY_IN_MILLIS
+    }
+    if (locale == java.util.Locale.getDefault() || age < 0) {
+        return android.text.format.DateUtils.getRelativeTimeSpanString(time, now, android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+    }
+    return RelativeDateTimeFormatter.getInstance(locale).format((age / length).toDouble(), RelativeDateTimeFormatter.Direction.LAST, unit)
+}
 
 // ---- Information --------------------------------------------------------------------------
 

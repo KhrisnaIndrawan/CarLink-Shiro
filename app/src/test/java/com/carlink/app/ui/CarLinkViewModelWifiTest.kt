@@ -2,8 +2,11 @@ package com.carlink.app.ui
 
 import android.app.Application
 import android.os.Looper
+import com.carlink.app.entry.HomeLauncher
 import com.carlink.app.ui.home.HomeMessage
 import com.carlink.app.ui.home.HomeMessages
+import com.carlink.core.connection.CarLinkConfig
+import com.carlink.core.connection.CarLinkCore
 import com.carlink.core.connection.Connection
 import com.carlink.core.connection.FailureReason
 import com.carlink.core.connection.SessionManager
@@ -45,6 +48,7 @@ class CarLinkViewModelWifiTest {
 
     @Before fun setUp() {
         shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        CarLinkCore.install(app, CarLinkConfig("CarLink", HomeLauncher))
         show(SessionState.Idle)
         vm = CarLinkViewModel(app)
         idle()
